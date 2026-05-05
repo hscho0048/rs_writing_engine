@@ -1,0 +1,32 @@
+pub mod engine;
+pub mod eraser;
+pub mod ffi;
+pub mod geometry;
+pub mod history;
+pub mod input;
+pub mod legal;
+pub mod pdf;
+pub mod render;
+pub mod search;
+pub mod selection;
+pub mod shape;
+pub mod storage;
+pub mod stroke;
+pub mod sync;
+pub mod tool;
+pub mod transform;
+
+pub use engine::workspace_engine::{
+    PageRenderResult, PageViewRequest, WorkspaceDocumentInfo, WorkspaceEngine, WorkspaceError,
+    WorkspaceSearchResult,
+};
+pub use engine::writing_engine::WritingEngine;
+pub use input::input_event::{InputEvent, InputEventType, PointerType};
+pub use pdf::pdf_export_model::PdfExportOptions;
+pub use pdf::pdf_writer::PdfExportError;
+pub use render::render_packet::RenderPacket;
+pub use search::ocr_result::OcrResult;
+pub use search::search_index::{SearchQuery, SearchResult};
+pub use storage::document_data::DocumentData;
+pub use stroke::stroke_style::StrokeStyle;
+pub use tool::tool_type::ToolType;

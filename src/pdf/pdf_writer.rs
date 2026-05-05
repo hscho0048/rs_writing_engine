@@ -1,0 +1,453 @@
+use std::fmt;
+
+use crate::geometry::Rect;
+use crate::search::handwriting_index::HandwritingIndexEntry;
+use crate::storage::document_data::DocumentData;
+use crate::storage::page_data::PageData;
+use crate::stroke::stroke::Stroke;
+use crate::tool::tool_type::ToolType;
+
+use super::pdf_annotation::{AnnotationData, AnnotationType};
+use super::pdf_export_model::PdfExportOptions;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PdfExportError {
+    EmptyDocument,
+    InvalidPageSize {
+        page_id: String,
+        width: f32,
+        height: f32,
+    },
+}
+
+impl fmt::Display for PdfExportError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyDocument => write!(formatter, "document has no exportable pages"),
+            Self::InvalidPageSize {
+                page_id,
+                width,
+                height,
+            } => write!(
+                formatter,
+                "page {page_id} has invalid PDF size {width} x {height}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PdfExportError {}
+
+pub fn export_document_to_pdf(
+    document: &DocumentData,
+    options: &PdfExportOptions,
+    ocr_entries: &[HandwritingIndexEntry],
+) -> Result<Vec<u8>, PdfExportError> {
+    let pages: Vec<&PageData> = document
+        .pages
+        .iter()
+        .filter(|page| !page.is_deleted)
+        .collect();
+    if pages.is_empty() {
+        return Err(PdfExportError::EmptyDocument);
+    }
+
+    let mut builder = PdfBuilder::default();
+    let catalog_id = builder.reserve_object();
+    let pages_id = builder.reserve_object();
+    let title = options.title.as_deref().unwrap_or(&document.title);
+    let info_id = builder.add_object(format!(
+        "<< /Title {} /Producer {} >>\n",
+        pdf_text_string(title),
+        pdf_text_string("writing_engine")
+    ));
+
+    let mut page_ids = Vec::with_capacity(pages.len());
+    for page in pages {
+        if page.width <= 0.0 || page.height <= 0.0 {
+            return Err(PdfExportError::InvalidPageSize {
+                page_id: page.page_id.clone(),
+                width: page.width,
+                height: page.height,
+            });
+        }
+
+        let page_id = builder.reserve_object();
+        let page_ocr_entries: Vec<&HandwritingIndexEntry> = ocr_entries
+            .iter()
+            .filter(|entry| entry.page_id == page.page_id)
+            .collect();
+        let content = build_page_content(page, options, &page_ocr_entries);
+        let content_id = builder.add_stream(content.as_bytes());
+        let annotation_ids = if options.include_annotations {
+            add_annotation_objects(&mut builder, page)
+        } else {
+            Vec::new()
+        };
+
+        builder.set_object(
+            page_id,
+            format!(
+                "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {} {}] /Resources {} /Contents {content_id} 0 R{} >>\n",
+                pdf_number(page.width),
+                pdf_number(page.height),
+                page_resources(),
+                annotation_refs(&annotation_ids)
+            ),
+        );
+        page_ids.push(page_id);
+    }
+
+    let kids = page_ids
+        .iter()
+        .map(|id| format!("{id} 0 R"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    builder.set_object(
+        pages_id,
+        format!(
+            "<< /Type /Pages /Kids [{kids}] /Count {} >>\n",
+            page_ids.len()
+        ),
+    );
+    builder.set_object(
+        catalog_id,
+        format!("<< /Type /Catalog /Pages {pages_id} 0 R >>\n"),
+    );
+
+    Ok(builder.finish(catalog_id, Some(info_id)))
+}
+
+fn build_page_content(
+    page: &PageData,
+    options: &PdfExportOptions,
+    ocr_entries: &[&HandwritingIndexEntry],
+) -> String {
+    let mut content = String::new();
+
+    if options.include_background {
+        append_background(&mut content, page);
+    }
+
+    for stroke in &page.strokes {
+        append_stroke(&mut content, page, stroke, options);
+    }
+
+    if options.include_annotations {
+        for annotation in &page.annotations {
+            append_annotation_overlay(&mut content, page, annotation);
+        }
+    }
+
+    if options.include_ocr_text {
+        for entry in ocr_entries {
+            append_invisible_text(&mut content, page, entry);
+        }
+    }
+
+    if content.is_empty() {
+        content.push_str("q\nQ\n");
+    }
+
+    content
+}
+
+fn append_background(content: &mut String, page: &PageData) {
+    let Some(background) = &page.background else {
+        return;
+    };
+    let Some((red, green, blue)) = parse_rgb(background) else {
+        return;
+    };
+    content.push_str(&format!(
+        "q\n{} {} {} rg\n0 0 {} {} re\nf\nQ\n",
+        pdf_number(red),
+        pdf_number(green),
+        pdf_number(blue),
+        pdf_number(page.width),
+        pdf_number(page.height)
+    ));
+}
+
+fn append_stroke(
+    content: &mut String,
+    page: &PageData,
+    stroke: &Stroke,
+    options: &PdfExportOptions,
+) {
+    if stroke.points.is_empty() {
+        return;
+    }
+
+    let is_highlighter =
+        matches!(stroke.tool_type, ToolType::Highlighter) || stroke.style.is_highlighter;
+    if is_highlighter && !options.include_highlighter {
+        return;
+    }
+    if !is_highlighter && !options.include_writing {
+        return;
+    }
+
+    let (red, green, blue) = parse_rgb(&stroke.style.color).unwrap_or((0.0, 0.0, 0.0));
+    let graphics_state = if is_highlighter {
+        "/GSHighlight"
+    } else if stroke.style.opacity < 0.99 {
+        "/GSTranslucent"
+    } else {
+        "/GSNormal"
+    };
+
+    content.push_str("q\n");
+    content.push_str(&format!(
+        "{graphics_state} gs\n{} {} {} RG\n{} w\n1 J\n1 j\n",
+        pdf_number(red),
+        pdf_number(green),
+        pdf_number(blue),
+        pdf_number(stroke.style.width.max(0.1))
+    ));
+
+    let first = &stroke.points[0];
+    let (x, y) = page_point_to_pdf(first.x, first.y, page.height);
+    content.push_str(&format!("{} {} m\n", pdf_number(x), pdf_number(y)));
+
+    if stroke.points.len() == 1 {
+        content.push_str(&format!("{} {} l\n", pdf_number(x + 0.01), pdf_number(y)));
+    } else {
+        for point in stroke.points.iter().skip(1) {
+            let (x, y) = page_point_to_pdf(point.x, point.y, page.height);
+            content.push_str(&format!("{} {} l\n", pdf_number(x), pdf_number(y)));
+        }
+    }
+
+    content.push_str("S\nQ\n");
+}
+
+fn append_annotation_overlay(content: &mut String, page: &PageData, annotation: &AnnotationData) {
+    let (red, green, blue) = parse_rgb(&annotation.style.color).unwrap_or((1.0, 0.85, 0.0));
+    let rect = annotation.target_rect;
+    let (x, y) = page_point_to_pdf(rect.x, rect.y + rect.height, page.height);
+    let opacity_state = if matches!(
+        annotation.annotation_type,
+        AnnotationType::Highlight | AnnotationType::Underline | AnnotationType::Squiggly
+    ) {
+        "/GSHighlight"
+    } else {
+        "/GSTranslucent"
+    };
+
+    content.push_str(&format!(
+        "q\n{opacity_state} gs\n{} {} {} RG\n{} w\n{} {} {} {} re\nS\nQ\n",
+        pdf_number(red),
+        pdf_number(green),
+        pdf_number(blue),
+        pdf_number(annotation.style.width.max(1.0)),
+        pdf_number(x),
+        pdf_number(y),
+        pdf_number(rect.width),
+        pdf_number(rect.height)
+    ));
+}
+
+fn append_invisible_text(content: &mut String, page: &PageData, entry: &HandwritingIndexEntry) {
+    if entry.text.trim().is_empty() {
+        return;
+    }
+
+    let rect = entry.bbox;
+    let (x, y) = page_point_to_pdf(rect.x, rect.y + rect.height, page.height);
+    let font_size = rect.height.clamp(6.0, 72.0);
+    content.push_str(&format!(
+        "BT\n/F1 {} Tf\n3 Tr\n1 0 0 1 {} {} Tm\n{} Tj\nET\n",
+        pdf_number(font_size),
+        pdf_number(x),
+        pdf_number(y),
+        pdf_text_string(&entry.text)
+    ));
+}
+
+fn add_annotation_objects(builder: &mut PdfBuilder, page: &PageData) -> Vec<usize> {
+    page.annotations
+        .iter()
+        .map(|annotation| builder.add_object(build_annotation_object(page, annotation)))
+        .collect()
+}
+
+fn build_annotation_object(page: &PageData, annotation: &AnnotationData) -> String {
+    let rect = pdf_rect(annotation.target_rect, page.height);
+    let contents = annotation.content.as_deref().unwrap_or("");
+    let (red, green, blue) = parse_rgb(&annotation.style.color).unwrap_or((1.0, 0.85, 0.0));
+
+    match annotation.annotation_type {
+        AnnotationType::FreeText => format!(
+            "<< /Type /Annot /Subtype /FreeText /Rect {rect} /Contents {} /C [{} {} {}] /F 4 >>\n",
+            pdf_text_string(contents),
+            pdf_number(red),
+            pdf_number(green),
+            pdf_number(blue)
+        ),
+        AnnotationType::Highlight | AnnotationType::Underline | AnnotationType::Squiggly => {
+            let quad_points = pdf_quad_points(annotation.target_rect, page.height);
+            format!(
+                "<< /Type /Annot /Subtype /Highlight /Rect {rect} /QuadPoints {quad_points} /Contents {} /C [{} {} {}] /F 4 >>\n",
+                pdf_text_string(contents),
+                pdf_number(red),
+                pdf_number(green),
+                pdf_number(blue)
+            )
+        }
+        _ => format!(
+            "<< /Type /Annot /Subtype /Text /Rect {rect} /Contents {} /F 4 >>\n",
+            pdf_text_string(contents)
+        ),
+    }
+}
+
+fn annotation_refs(annotation_ids: &[usize]) -> String {
+    if annotation_ids.is_empty() {
+        return String::new();
+    }
+
+    let refs = annotation_ids
+        .iter()
+        .map(|id| format!("{id} 0 R"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(" /Annots [{refs}]")
+}
+
+fn page_resources() -> &'static str {
+    "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /ExtGState << /GSNormal << /Type /ExtGState /CA 1 /ca 1 >> /GSTranslucent << /Type /ExtGState /CA 0.7 /ca 0.7 >> /GSHighlight << /Type /ExtGState /CA 0.45 /ca 0.45 /BM /Multiply >> >> >>"
+}
+
+fn pdf_rect(rect: Rect, page_height: f32) -> String {
+    let (x1, y1) = page_point_to_pdf(rect.x, rect.y + rect.height, page_height);
+    let (x2, y2) = page_point_to_pdf(rect.x + rect.width, rect.y, page_height);
+    format!(
+        "[{} {} {} {}]",
+        pdf_number(x1),
+        pdf_number(y1),
+        pdf_number(x2),
+        pdf_number(y2)
+    )
+}
+
+fn pdf_quad_points(rect: Rect, page_height: f32) -> String {
+    let (x1, y_top) = page_point_to_pdf(rect.x, rect.y, page_height);
+    let (x2, _) = page_point_to_pdf(rect.x + rect.width, rect.y, page_height);
+    let (_, y_bottom) = page_point_to_pdf(rect.x, rect.y + rect.height, page_height);
+    format!(
+        "[{} {} {} {} {} {} {} {}]",
+        pdf_number(x1),
+        pdf_number(y_top),
+        pdf_number(x2),
+        pdf_number(y_top),
+        pdf_number(x1),
+        pdf_number(y_bottom),
+        pdf_number(x2),
+        pdf_number(y_bottom)
+    )
+}
+
+fn page_point_to_pdf(x: f32, y: f32, page_height: f32) -> (f32, f32) {
+    (x, page_height - y)
+}
+
+fn parse_rgb(color: &str) -> Option<(f32, f32, f32)> {
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
+    }
+    let red = u8::from_str_radix(&hex[0..2], 16).ok()? as f32 / 255.0;
+    let green = u8::from_str_radix(&hex[2..4], 16).ok()? as f32 / 255.0;
+    let blue = u8::from_str_radix(&hex[4..6], 16).ok()? as f32 / 255.0;
+    Some((red, green, blue))
+}
+
+fn pdf_number(value: f32) -> String {
+    if value.fract().abs() < 0.001 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.3}")
+    }
+}
+
+fn pdf_text_string(text: &str) -> String {
+    let mut output = String::from("<FEFF");
+    for unit in text.encode_utf16() {
+        output.push_str(&format!("{unit:04X}"));
+    }
+    output.push('>');
+    output
+}
+
+#[derive(Default)]
+struct PdfBuilder {
+    objects: Vec<Option<Vec<u8>>>,
+}
+
+impl PdfBuilder {
+    fn reserve_object(&mut self) -> usize {
+        self.objects.push(None);
+        self.objects.len()
+    }
+
+    fn add_object(&mut self, data: impl Into<Vec<u8>>) -> usize {
+        let id = self.reserve_object();
+        self.set_object(id, data);
+        id
+    }
+
+    fn add_stream(&mut self, stream: &[u8]) -> usize {
+        let mut object = format!("<< /Length {} >>\nstream\n", stream.len()).into_bytes();
+        object.extend_from_slice(stream);
+        if !stream.ends_with(b"\n") {
+            object.push(b'\n');
+        }
+        object.extend_from_slice(b"endstream\n");
+        self.add_object(object)
+    }
+
+    fn set_object(&mut self, id: usize, data: impl Into<Vec<u8>>) {
+        self.objects[id - 1] = Some(data.into());
+    }
+
+    fn finish(self, root_id: usize, info_id: Option<usize>) -> Vec<u8> {
+        let mut output = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+        let mut offsets = vec![0usize; self.objects.len() + 1];
+
+        for (index, object) in self.objects.into_iter().enumerate() {
+            let object_id = index + 1;
+            offsets[object_id] = output.len();
+            output.extend_from_slice(format!("{object_id} 0 obj\n").as_bytes());
+            output.extend_from_slice(&object.unwrap_or_default());
+            if !output.ends_with(b"\n") {
+                output.push(b'\n');
+            }
+            output.extend_from_slice(b"endobj\n");
+        }
+
+        let xref_offset = output.len();
+        output.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+        output.extend_from_slice(b"0000000000 65535 f \n");
+        for offset in offsets.iter().skip(1) {
+            output.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+
+        output.extend_from_slice(b"trailer\n");
+        if let Some(info_id) = info_id {
+            output.extend_from_slice(
+                format!(
+                    "<< /Size {} /Root {root_id} 0 R /Info {info_id} 0 R >>\n",
+                    offsets.len()
+                )
+                .as_bytes(),
+            );
+        } else {
+            output.extend_from_slice(
+                format!("<< /Size {} /Root {root_id} 0 R >>\n", offsets.len()).as_bytes(),
+            );
+        }
+        output.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF\n").as_bytes());
+        output
+    }
+}

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Writing Engine Tool Demo</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="workspace" aria-label="writing surface">
+        <header class="toolbar">
+          <div class="tool-group" role="group" aria-label="tools">
+            <button class="tool-button active" type="button" data-tool="pen" title="Pen">Pen</button>
+            <button class="tool-button" type="button" data-tool="pencil" title="Pencil">Pcl</button>
+            <button class="tool-button" type="button" data-tool="marker" title="Marker">Mrk</button>
+            <button class="tool-button" type="button" data-tool="highlighter" title="Highlighter">Hi</button>
+            <button class="tool-button" type="button" data-tool="brush" title="Brush">Br</button>
+            <button class="tool-button" type="button" data-tool="eraser" title="Eraser">Era</button>
+            <button class="tool-button" type="button" data-tool="lasso" title="Lasso">Las</button>
+            <button class="tool-button" type="button" data-tool="shape" title="Shape">Shp</button>
+            <button class="tool-button" type="button" data-tool="text" title="Text">Txt</button>
+          </div>
+          <div class="status" id="status">Waiting for WASM</div>
+        </header>
+
+        <canvas id="writingCanvas" width="1200" height="760"></canvas>
+      </section>
+
+      <aside class="side-panel" aria-label="engine actions">
+        <button id="runToolTestButton" class="primary-button" type="button">Run all tool test</button>
+
+        <div class="field">
+          <label for="ocrText">OCR text</label>
+          <textarea id="ocrText" rows="4">Rust writing engine search demo</textarea>
+        </div>
+        <button id="indexButton" class="primary-button" type="button">Index text</button>
+
+        <div class="field">
+          <label for="searchText">Search query</label>
+          <input id="searchText" type="search" value="engine" />
+        </div>
+        <button id="searchButton" class="secondary-button" type="button">Search</button>
+
+        <div id="searchResults" class="results" aria-live="polite"></div>
+        <button id="pdfButton" class="primary-button" type="button">Export PDF</button>
+
+        <div class="test-log" id="testLog" aria-live="polite"></div>
+      </aside>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

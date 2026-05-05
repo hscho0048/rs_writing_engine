@@ -1,0 +1,29 @@
+# Rust build output
+/target/
+/target_verify/
+**/*.rs.bk
+
+# Generated wasm-pack output
+/pkg/
+
+# Keep accidental GitHub Actions workflows out of this repo.
+/.github/workflows/
+
+# Local environment files
+.env
+.env.local
+.env.*.local
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Temporary files and logs
+*.tmp
+*.log

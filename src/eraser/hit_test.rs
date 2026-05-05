@@ -1,0 +1,44 @@
+use crate::geometry::Point;
+use crate::stroke::stroke::Stroke;
+
+pub fn stroke_intersects_circle(stroke: &Stroke, center: Point, radius: f32) -> bool {
+    let hit_rect = crate::geometry::Rect::new(
+        center.x - radius,
+        center.y - radius,
+        radius * 2.0,
+        radius * 2.0,
+    );
+    if !stroke.bounding_box.intersects(&hit_rect) {
+        return false;
+    }
+
+    stroke
+        .points
+        .iter()
+        .any(|point| Point::new(point.x, point.y).distance_to(center) <= radius)
+        || stroke.points.windows(2).any(|pair| {
+            segment_distance_to_point(
+                Point::new(pair[0].x, pair[0].y),
+                Point::new(pair[1].x, pair[1].y),
+                center,
+            ) <= radius
+        })
+}
+
+pub fn point_hits_eraser(point: Point, center: Point, radius: f32) -> bool {
+    point.distance_to(center) <= radius
+}
+
+fn segment_distance_to_point(start: Point, end: Point, point: Point) -> f32 {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let length_squared = dx * dx + dy * dy;
+    if length_squared <= f32::EPSILON {
+        return start.distance_to(point);
+    }
+
+    let t =
+        (((point.x - start.x) * dx + (point.y - start.y) * dy) / length_squared).clamp(0.0, 1.0);
+    let projected = Point::new(start.x + t * dx, start.y + t * dy);
+    projected.distance_to(point)
+}

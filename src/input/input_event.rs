@@ -1,0 +1,100 @@
+use serde::{Deserialize, Serialize};
+
+use crate::tool::tool_type::ToolType;
+use crate::transform::viewport::Viewport;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputEventType {
+    PointerDown,
+    PointerMove,
+    PointerUp,
+    PointerCancel,
+    PointerHover,
+    PointerEnter,
+    PointerLeave,
+    ToolChanged,
+    StyleChanged,
+    PageChanged,
+    ViewportChanged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerType {
+    Pen,
+    Touch,
+    Mouse,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InputEvent {
+    pub event_type: InputEventType,
+    pub document_id: String,
+    pub page_id: String,
+    pub pointer_id: u64,
+    pub pointer_type: PointerType,
+    pub x: f32,
+    pub y: f32,
+    pub pressure: Option<f32>,
+    pub tilt_x: Option<f32>,
+    pub tilt_y: Option<f32>,
+    pub azimuth: Option<f32>,
+    pub altitude: Option<f32>,
+    pub twist: Option<f32>,
+    pub timestamp: u64,
+    pub tool_type: Option<ToolType>,
+    pub scale: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub contact_width: Option<f32>,
+    pub contact_height: Option<f32>,
+    pub is_primary: bool,
+}
+
+impl InputEvent {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        event_type: InputEventType,
+        document_id: impl Into<String>,
+        page_id: impl Into<String>,
+        pointer_id: u64,
+        pointer_type: PointerType,
+        x: f32,
+        y: f32,
+        timestamp: u64,
+    ) -> Self {
+        Self {
+            event_type,
+            document_id: document_id.into(),
+            page_id: page_id.into(),
+            pointer_id,
+            pointer_type,
+            x,
+            y,
+            pressure: None,
+            tilt_x: None,
+            tilt_y: None,
+            azimuth: None,
+            altitude: None,
+            twist: None,
+            timestamp,
+            tool_type: None,
+            scale: 1.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            contact_width: None,
+            contact_height: None,
+            is_primary: true,
+        }
+    }
+
+    pub fn viewport(&self) -> Viewport {
+        Viewport {
+            scale: if self.scale <= 0.0 { 1.0 } else { self.scale },
+            offset_x: self.offset_x,
+            offset_y: self.offset_y,
+        }
+    }
+}

@@ -1,0 +1,75 @@
+use serde::{Deserialize, Serialize};
+
+use crate::geometry::{Point, Rect};
+use crate::stroke::stroke::Stroke;
+use crate::stroke::stroke_style::BlendMode;
+use crate::tool::tool_type::ToolType;
+
+use super::render_layer::RenderLayerKind;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RenderPoint {
+    pub x: f32,
+    pub y: f32,
+    pub pressure: f32,
+    pub width: f32,
+    pub speed: f32,
+    pub tilt_x: f32,
+    pub tilt_y: f32,
+    pub azimuth: f32,
+    pub altitude: f32,
+    pub twist: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RenderItem {
+    pub stroke_id: String,
+    pub tool_type: ToolType,
+    pub color: String,
+    pub width: f32,
+    pub opacity: f32,
+    pub blend_mode: BlendMode,
+    pub points: Vec<Point>,
+    #[serde(default)]
+    pub render_points: Vec<RenderPoint>,
+    pub bounding_box: Rect,
+    pub is_preview: bool,
+    pub layer: RenderLayerKind,
+}
+
+impl RenderItem {
+    pub fn from_stroke(stroke: &Stroke, is_preview: bool) -> Self {
+        Self {
+            stroke_id: stroke.stroke_id.clone(),
+            tool_type: stroke.tool_type.clone(),
+            color: stroke.style.color.clone(),
+            width: stroke.style.width,
+            opacity: stroke.style.opacity,
+            blend_mode: stroke.style.blend_mode.clone(),
+            points: stroke
+                .points
+                .iter()
+                .map(|point| Point::new(point.x, point.y))
+                .collect(),
+            render_points: stroke
+                .points
+                .iter()
+                .map(|point| RenderPoint {
+                    x: point.x,
+                    y: point.y,
+                    pressure: point.pressure,
+                    width: stroke.style.effective_width(point.pressure),
+                    speed: point.speed,
+                    tilt_x: point.tilt_x,
+                    tilt_y: point.tilt_y,
+                    azimuth: point.azimuth,
+                    altitude: point.altitude,
+                    twist: point.twist,
+                })
+                .collect(),
+            bounding_box: stroke.bounding_box,
+            is_preview,
+            layer: RenderLayerKind::from_tool(&stroke.tool_type, is_preview),
+        }
+    }
+}

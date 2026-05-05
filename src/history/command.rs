@@ -1,0 +1,73 @@
+use serde::{Deserialize, Serialize};
+
+use crate::stroke::stroke::Stroke;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    Batch {
+        commands: Vec<Command>,
+    },
+    AddStroke {
+        page_id: String,
+        stroke: Stroke,
+    },
+    DeleteStroke {
+        page_id: String,
+        strokes: Vec<Stroke>,
+    },
+    ReplaceStroke {
+        page_id: String,
+        original: Stroke,
+        replacements: Vec<Stroke>,
+    },
+    ClearPage {
+        page_id: String,
+        strokes: Vec<Stroke>,
+    },
+    UpdateStroke {
+        page_id: String,
+        before: Stroke,
+        after: Stroke,
+    },
+    MoveSelection {
+        page_id: String,
+        stroke_ids: Vec<String>,
+        dx: f32,
+        dy: f32,
+    },
+    ResizeSelection {
+        page_id: String,
+        stroke_ids: Vec<String>,
+        scale_x: f32,
+        scale_y: f32,
+    },
+    RotateSelection {
+        page_id: String,
+        stroke_ids: Vec<String>,
+        degrees: f32,
+    },
+    ChangeStyle {
+        page_id: String,
+        stroke_ids: Vec<String>,
+    },
+    AddAnnotation {
+        page_id: String,
+        annotation_id: String,
+    },
+    DeleteAnnotation {
+        page_id: String,
+        annotation_id: String,
+    },
+    AddPage {
+        page_id: String,
+    },
+    DeletePage {
+        page_id: String,
+    },
+    ReorderPage {
+        page_id: String,
+        from_index: usize,
+        to_index: usize,
+    },
+}
