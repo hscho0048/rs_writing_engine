@@ -11,6 +11,12 @@ pub struct DocumentData {
     pub updated_at: u64,
     pub storage_version: String,
     pub source_pdf_id: Option<String>,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
+    pub is_archived: bool,
 }
 
 impl DocumentData {
@@ -28,6 +34,9 @@ impl DocumentData {
             updated_at: 0,
             storage_version: "1.0.0".to_string(),
             source_pdf_id: None,
+            folder_id: None,
+            is_favorite: false,
+            is_archived: false,
         }
     }
 

@@ -155,6 +155,10 @@ function sendPointerEvent(eventType, pointerEvent) {
     tiltX: pointerEvent.tiltX || null,
     tiltY: pointerEvent.tiltY || null,
     twist: pointerEvent.twist || null,
+    contactWidth: pointerEvent.width || null,
+    contactHeight: pointerEvent.height || null,
+    buttons: pointerEvent.buttons || 0,
+    stylusButton: stylusButton(pointerEvent),
     isPrimary: pointerEvent.isPrimary,
   });
 }
@@ -170,6 +174,11 @@ function sendEngineEvent({
   tiltX = null,
   tiltY = null,
   twist = null,
+  contactWidth = null,
+  contactHeight = null,
+  buttons = 0,
+  stylusButton = null,
+  isEraserTip = false,
   isPrimary = true,
 }) {
   const event = {
@@ -191,8 +200,11 @@ function sendEngineEvent({
     scale: 1,
     offset_x: 0,
     offset_y: 0,
-    contact_width: null,
-    contact_height: null,
+    contact_width: contactWidth,
+    contact_height: contactHeight,
+    buttons,
+    stylus_button: stylusButton,
+    is_eraser_tip: isEraserTip,
     is_primary: isPrimary,
   };
 
@@ -213,6 +225,19 @@ function pointerType(event) {
     return "mouse";
   }
   return "unknown";
+}
+
+function stylusButton(event) {
+  if (event.pointerType !== "pen") {
+    return null;
+  }
+  if (event.button === 5 || (event.buttons & 32) !== 0) {
+    return "eraser";
+  }
+  if (event.button === 2 || (event.buttons & 2) !== 0) {
+    return "barrel";
+  }
+  return null;
 }
 
 function canvasPoint(event) {

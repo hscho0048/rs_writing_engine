@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum ToolType {
     #[default]
     Pen,
+    Ballpoint,
+    FountainPen,
     Pencil,
     Marker,
     Highlighter,
@@ -20,6 +22,8 @@ impl ToolType {
         matches!(
             self,
             ToolType::Pen
+                | ToolType::Ballpoint
+                | ToolType::FountainPen
                 | ToolType::Pencil
                 | ToolType::Marker
                 | ToolType::Highlighter

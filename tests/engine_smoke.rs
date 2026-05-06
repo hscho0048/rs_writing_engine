@@ -1,8 +1,10 @@
 use writing_engine::geometry::Rect;
+use writing_engine::input::pointer_state::PointerState;
+use writing_engine::input::touch_blocker::{InputDisposition, TouchBlocker};
 use writing_engine::render::render_layer::RenderLayerKind;
 use writing_engine::{
     InputEvent, InputEventType, OcrResult, PageViewRequest, PdfExportOptions, PointerType,
-    ToolType, WorkspaceEngine, WritingEngine,
+    StylusButton, ToolType, WorkspaceEngine, WritingEngine,
 };
 
 fn event(
@@ -58,6 +60,24 @@ fn pressure_event(
     event.pressure = Some(pressure);
     event.tilt_x = Some(25.0);
     event.tilt_y = Some(8.0);
+    event
+}
+
+fn styled_tool_event(
+    event_type: InputEventType,
+    tool_type: ToolType,
+    pressure: f32,
+    tilt_x: f32,
+    tilt_y: f32,
+    pointer_id: u64,
+    x: f32,
+    y: f32,
+    timestamp: u64,
+) -> InputEvent {
+    let mut event = tool_event(event_type, tool_type, pointer_id, x, y, timestamp);
+    event.pressure = Some(pressure);
+    event.tilt_x = Some(tilt_x);
+    event.tilt_y = Some(tilt_y);
     event
 }
 
@@ -122,6 +142,62 @@ fn touch_input_is_blocked_outside_gesture_mode() {
 
     let page = engine.document().get_page("page_001").unwrap();
     assert!(page.strokes.is_empty());
+}
+
+#[test]
+fn palm_rejection_classifies_large_touch_and_pen_overlap() {
+    let mut large_touch = event(
+        InputEventType::PointerDown,
+        PointerType::Touch,
+        10.0,
+        10.0,
+        1,
+    );
+    large_touch.contact_width = Some(48.0);
+    large_touch.contact_height = Some(42.0);
+
+    assert_eq!(
+        TouchBlocker::classify(&large_touch, &PointerState::default(), true),
+        InputDisposition::Palm
+    );
+
+    let mut pointer_state = PointerState::default();
+    pointer_state.update(&event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        2,
+    ));
+
+    let touch = event(
+        InputEventType::PointerDown,
+        PointerType::Touch,
+        30.0,
+        30.0,
+        3,
+    );
+    assert_eq!(
+        TouchBlocker::classify(&touch, &pointer_state, true),
+        InputDisposition::Palm
+    );
+
+    let mut second_touch = event(
+        InputEventType::PointerDown,
+        PointerType::Touch,
+        40.0,
+        40.0,
+        4,
+    );
+    second_touch.is_primary = false;
+    assert_eq!(
+        TouchBlocker::classify(&second_touch, &PointerState::default(), true),
+        InputDisposition::Gesture
+    );
+    assert_eq!(
+        TouchBlocker::classify(&second_touch, &PointerState::default(), false),
+        InputDisposition::NonPrimaryTouch
+    );
 }
 
 #[test]
@@ -310,12 +386,154 @@ fn eraser_splits_stroke_and_undo_restores_original() {
 }
 
 #[test]
+fn production_pen_families_have_distinct_width_dynamics() {
+    let tool_ranges = [
+        (ToolType::Ballpoint, 700_u64),
+        (ToolType::FountainPen, 710),
+        (ToolType::Pencil, 720),
+        (ToolType::Brush, 730),
+        (ToolType::Highlighter, 740),
+    ];
+    let mut ranges = Vec::new();
+
+    for (tool_type, pointer_id) in tool_ranges {
+        let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+        engine.handle_pointer_event(styled_tool_event(
+            InputEventType::PointerDown,
+            tool_type.clone(),
+            0.15,
+            0.0,
+            0.0,
+            pointer_id,
+            10.0,
+            20.0,
+            1,
+        ));
+        engine.handle_pointer_event(styled_tool_event(
+            InputEventType::PointerMove,
+            tool_type.clone(),
+            1.0,
+            38.0,
+            12.0,
+            pointer_id,
+            42.0,
+            34.0,
+            12,
+        ));
+        let packet = engine.handle_pointer_event(styled_tool_event(
+            InputEventType::PointerUp,
+            tool_type.clone(),
+            0.75,
+            20.0,
+            8.0,
+            pointer_id,
+            72.0,
+            48.0,
+            24,
+        ));
+
+        let item = &packet.render_items[0];
+        let min = item
+            .render_points
+            .iter()
+            .map(|point| point.width)
+            .fold(f32::INFINITY, f32::min);
+        let max = item
+            .render_points
+            .iter()
+            .map(|point| point.width)
+            .fold(f32::NEG_INFINITY, f32::max);
+        ranges.push((tool_type, min, max, item.opacity));
+    }
+
+    let ballpoint = ranges
+        .iter()
+        .find(|(tool, ..)| *tool == ToolType::Ballpoint)
+        .unwrap();
+    let fountain = ranges
+        .iter()
+        .find(|(tool, ..)| *tool == ToolType::FountainPen)
+        .unwrap();
+    let pencil = ranges
+        .iter()
+        .find(|(tool, ..)| *tool == ToolType::Pencil)
+        .unwrap();
+    let brush = ranges
+        .iter()
+        .find(|(tool, ..)| *tool == ToolType::Brush)
+        .unwrap();
+    let highlighter = ranges
+        .iter()
+        .find(|(tool, ..)| *tool == ToolType::Highlighter)
+        .unwrap();
+
+    assert!(ballpoint.2 - ballpoint.1 < fountain.2 - fountain.1);
+    assert!(fountain.2 > ballpoint.2);
+    assert!(brush.2 > fountain.2);
+    assert!(pencil.3 < 1.0);
+    assert!((highlighter.2 - highlighter.1).abs() < 0.01);
+}
+
+#[test]
+fn stylus_barrel_button_temporarily_uses_eraser() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        610,
+        10.0,
+        100.0,
+        1,
+    ));
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerMove,
+        ToolType::Pen,
+        610,
+        90.0,
+        100.0,
+        2,
+    ));
+    let original_packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Pen,
+        610,
+        170.0,
+        100.0,
+        3,
+    ));
+    let original_id = original_packet.render_items[0].stroke_id.clone();
+
+    let mut erase_event = tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        611,
+        90.0,
+        100.0,
+        4,
+    );
+    erase_event.stylus_button = Some(StylusButton::Barrel);
+
+    let erase_packet = engine.handle_pointer_event(erase_event);
+
+    assert_eq!(erase_packet.deleted_stroke_ids, vec![original_id]);
+
+    let preview_packet = engine.handle_pointer_event(event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        250.0,
+        250.0,
+        5,
+    ));
+    assert_eq!(preview_packet.render_items[0].tool_type, ToolType::Pen);
+}
+
+#[test]
 fn all_frontend_tools_have_testable_engine_behavior() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     let writing_tools = [
-        ToolType::Pen,
+        ToolType::Ballpoint,
+        ToolType::FountainPen,
         ToolType::Pencil,
-        ToolType::Marker,
         ToolType::Highlighter,
         ToolType::Brush,
         ToolType::Shape,

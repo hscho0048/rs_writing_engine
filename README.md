@@ -9,6 +9,7 @@ This project is generated from the final Rust writing engine requirements docume
 - Pen, pencil, marker, brush, and highlighter stroke creation
 - Page-coordinate storage with viewport-based coordinate mapping
 - Strict touch blocking outside gesture mode
+- Platform-neutral palm rejection and stylus button input fields
 - Whole-stroke eraser hit testing
 - Incremental render packets and dirty regions
 - GPU/Skia-friendly render points with per-point pressure, width, speed, tilt, azimuth, altitude, and twist
@@ -37,6 +38,7 @@ The core engine stays UI-independent. Frontends send JSON `InputEvent` values an
 - Web clients can build with `--features wasm` to expose the `WasmWritingEngine` wrapper through `wasm-bindgen`.
 - Simple Flutter or server-side Rust adapters can use the safe JSON helpers in `src/ffi/flutter_bridge.rs`.
 - Multi-document apps can use `WorkspaceEngine` or `WasmWorkspaceEngine` to route events by document and render multiple pages for split views.
+- Platform adapters can leave unsupported stylus fields as `null` or default values. The engine accepts normalized `stylus_button`, `is_eraser_tip`, raw `buttons`, and touch contact size fields without depending on a specific frontend.
 
 Example WASM build:
 
@@ -78,6 +80,8 @@ PDF export is implemented without an additional PDF crate. It writes a new PDF c
 ## Service-Ready Engine Direction
 
 The core engine now exposes renderer-neutral data that can feed Canvas 2D, WebGL/WebGPU, Flutter/Skia, or native renderers. `RenderItem.points` remains for compatibility, while `RenderItem.render_points` provides per-point pressure, effective width, speed, and tilt data for production renderers.
+
+Palm rejection is handled before drawing. Touch input is treated as palm input outside gesture mode, large contact areas are rejected even in gesture mode, and touch input that overlaps an active pen is rejected. Normalized stylus eraser intent, such as a barrel button or eraser tip, temporarily routes a pen event through the eraser without permanently changing the selected tool.
 
 The eraser no longer has to remove an entire stroke. When the eraser touches stored points, the engine deletes the original stroke, creates replacement fragments, records the operation as undoable history, and returns one render packet containing both deleted IDs and replacement render items.
 

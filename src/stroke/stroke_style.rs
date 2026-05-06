@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+use crate::tool::tool_type::ToolType;
+
+use super::stroke_point::StrokePoint;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlendMode {
@@ -59,5 +63,46 @@ impl StrokeStyle {
         }
         let clamped = pressure.clamp(0.05, 1.0);
         self.width * (0.55 + clamped * 0.45)
+    }
+
+    pub fn effective_width_for_point(&self, tool_type: &ToolType, point: &StrokePoint) -> f32 {
+        if !self.pressure_enabled && !self.tilt_enabled {
+            return self.width.max(0.1);
+        }
+
+        let pressure = if self.pressure_enabled {
+            point.pressure.clamp(0.05, 1.0)
+        } else {
+            1.0
+        };
+        let speed = point.speed.max(0.0);
+        let speed_norm = (speed / 1800.0).clamp(0.0, 1.0);
+        let tilt = if self.tilt_enabled {
+            ((point.tilt_x * point.tilt_x + point.tilt_y * point.tilt_y).sqrt() / 90.0)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let factor = match tool_type {
+            ToolType::Pen | ToolType::Ballpoint | ToolType::Marker => {
+                (0.82 + pressure * 0.22) * (1.0 - speed_norm * 0.08)
+            }
+            ToolType::FountainPen => {
+                (0.42 + pressure * 0.70) * (1.0 + tilt * 0.50) * (1.0 - speed_norm * 0.18)
+            }
+            ToolType::Pencil => {
+                (0.36 + pressure * 0.78) * (1.0 + tilt * 0.38) * (1.0 - speed_norm * 0.10)
+            }
+            ToolType::Brush => {
+                (0.18 + pressure.powf(1.35) * 1.42)
+                    * (1.0 + tilt * 0.28)
+                    * (1.0 - speed_norm * 0.24)
+            }
+            ToolType::Highlighter => 1.0,
+            _ => 0.55 + pressure * 0.45,
+        };
+
+        (self.width * factor).clamp(0.35, self.width * 1.85)
     }
 }

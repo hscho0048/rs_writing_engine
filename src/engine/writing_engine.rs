@@ -7,7 +7,7 @@ use crate::history::undo_redo_manager::UndoRedoManager;
 use crate::input::hover_state::HoverState;
 use crate::input::input_event::{InputEvent, InputEventType, PointerType};
 use crate::input::pointer_state::PointerState;
-use crate::input::touch_blocker::TouchBlocker;
+use crate::input::touch_blocker::{InputDisposition, TouchBlocker};
 use crate::pdf::pdf_export_model::PdfExportOptions;
 use crate::pdf::pdf_writer::{export_document_to_pdf, PdfExportError};
 use crate::render::render_cache::RenderCache;
@@ -25,7 +25,9 @@ use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::stroke::stroke_point::StrokePoint;
 use crate::stroke::stroke_style::StrokeStyle;
 use crate::tool::tool_type::ToolType;
-use crate::tool::{brush_tool, highlighter_tool, marker_tool, pen_tool, pencil_tool, text_tool};
+use crate::tool::{
+    brush_tool, fountain_pen_tool, highlighter_tool, marker_tool, pen_tool, pencil_tool, text_tool,
+};
 use crate::transform::coordinate_mapper::screen_to_page;
 use crate::transform::viewport::Viewport;
 
@@ -156,7 +158,8 @@ impl WritingEngine {
 
     fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
         match tool_type {
-            ToolType::Pen => pen_tool::default_style(),
+            ToolType::Pen | ToolType::Ballpoint => pen_tool::default_style(),
+            ToolType::FountainPen => fountain_pen_tool::default_style(),
             ToolType::Pencil => pencil_tool::default_style(),
             ToolType::Marker => marker_tool::default_style(),
             ToolType::Highlighter => highlighter_tool::default_style(),
@@ -185,18 +188,26 @@ impl WritingEngine {
             self.current_page_id = event.page_id.clone();
         }
 
-        if TouchBlocker::should_block(&event, self.is_gesture_mode) {
-            self.pointer_state.update(&event);
-            return self.empty_current_page_packet();
-        }
+        let disposition = TouchBlocker::classify(&event, &self.pointer_state, self.is_gesture_mode);
 
         self.pointer_state.update(&event);
+
+        if !matches!(disposition, InputDisposition::Draw) {
+            return self.empty_event_packet(&event);
+        }
 
         if let Some(tool_type) = event.tool_type.clone() {
             self.set_tool(tool_type);
         }
 
-        match &event.event_type {
+        let base_tool = self.current_tool.clone();
+        let base_style = self.current_style.clone();
+        let temporary_tool = Self::temporary_tool_for_event(&event);
+        if let Some(tool_type) = temporary_tool.clone() {
+            self.set_tool(tool_type);
+        }
+
+        let packet = match &event.event_type {
             InputEventType::PointerHover => self.handle_hover(event),
             InputEventType::PointerLeave | InputEventType::PointerCancel => {
                 self.hover_state.clear();
@@ -209,7 +220,14 @@ impl WritingEngine {
             _ if matches!(self.current_tool, ToolType::Eraser) => self.handle_eraser_event(event),
             _ if matches!(self.current_tool, ToolType::Lasso) => self.handle_lasso_event(event),
             _ => self.empty_current_page_packet(),
+        };
+
+        if temporary_tool.is_some() {
+            self.current_tool = base_tool;
+            self.current_style = base_style;
         }
+
+        packet
     }
 
     pub fn undo(&mut self) -> RenderPacket {
@@ -700,6 +718,13 @@ impl WritingEngine {
 
     fn accepts_drawing_pointer(event: &InputEvent) -> bool {
         matches!(&event.pointer_type, PointerType::Pen | PointerType::Mouse)
+    }
+
+    fn temporary_tool_for_event(event: &InputEvent) -> Option<ToolType> {
+        if event.has_stylus_eraser_intent() {
+            return Some(ToolType::Eraser);
+        }
+        None
     }
 
     fn bump_revision(&mut self) -> u64 {

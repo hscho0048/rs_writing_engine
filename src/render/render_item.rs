@@ -58,7 +58,9 @@ impl RenderItem {
                     x: point.x,
                     y: point.y,
                     pressure: point.pressure,
-                    width: stroke.style.effective_width(point.pressure),
+                    width: stroke
+                        .style
+                        .effective_width_for_point(&stroke.tool_type, point),
                     speed: point.speed,
                     tilt_x: point.tilt_x,
                     tilt_y: point.tilt_y,

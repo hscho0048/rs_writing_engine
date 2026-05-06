@@ -1,29 +1,93 @@
-# Rust build output
+# ---------------------------------------------------------------------------
+# rs_writing_engine
+# Rust handwriting/PDF/rendering engine used by the Tauri frontend.
+#
+# Keep source, Cargo.toml, Cargo.lock, examples, benches, fixtures, and docs tracked.
+# Ignore only compiler output, generated bindings, local secrets, logs, and caches.
+# ---------------------------------------------------------------------------
+
+# Rust compiler output
 /target/
+/target_*/
+/target-*/
+/target_check/
+/target-check/
 /target_verify/
+/target_verify*/
 **/*.rs.bk
 
-# Generated wasm-pack output
+# Rust test, benchmark, and coverage output
+/coverage/
+/criterion/
+/tarpaulin-report.html
+/lcov.info
+*.profraw
+*.profdata
+
+# Generated wasm/JS package output
 /pkg/
+/wasm-pack.log
+*.wasm
+*.wasm.map
 
-# Keep accidental GitHub Actions workflows out of this repo.
-/.github/workflows/
+# Native build artifacts accidentally copied out of target/
+*.exe
+*.dll
+*.dylib
+*.so
+*.lib
+*.a
+*.pdb
+*.exp
+*.ilk
 
-# Local environment files
+# Local app/test data and exports
+/tmp/
+/temp/
+/output/
+/outputs/
+/exports/
+/imports/
+*.tmp
+*.temp
+
+# Local environment and secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cert
 
-# Editor and OS files
-.DS_Store
-Thumbs.db
-ehthumbs.db
-Desktop.ini
+# Logs and crash dumps
+*.log
+*.trace
+*.pid
+*.seed
+*.dmp
+*.stackdump
+
+# Editor and IDE state
 .vscode/
 .idea/
 *.swp
 *.swo
+*.swn
 
-# Temporary files and logs
-*.tmp
-*.log
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Repository policy: do not accidentally add CI workflows from local experiments.
+/.github/workflows/

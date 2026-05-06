@@ -1,5 +1,6 @@
 pub mod brush_tool;
 pub mod eraser_tool;
+pub mod fountain_pen_tool;
 pub mod highlighter_tool;
 pub mod lasso_tool;
 pub mod marker_tool;

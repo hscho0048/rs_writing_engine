@@ -21,8 +21,9 @@ pub use engine::workspace_engine::{
     WorkspaceSearchResult,
 };
 pub use engine::writing_engine::WritingEngine;
-pub use input::input_event::{InputEvent, InputEventType, PointerType};
+pub use input::input_event::{InputEvent, InputEventType, PointerType, StylusButton};
 pub use pdf::pdf_export_model::PdfExportOptions;
+pub use pdf::pdf_importer::{import_pdf_document, PdfImportError, PdfImportOptions};
 pub use pdf::pdf_writer::PdfExportError;
 pub use render::render_packet::RenderPacket;
 pub use search::ocr_result::OcrResult;
