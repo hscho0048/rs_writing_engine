@@ -21,6 +21,9 @@
 /criterion/
 /tarpaulin-report.html
 /lcov.info
+/flamegraph.svg
+/perf.data
+/perf.data.old
 *.profraw
 *.profdata
 
@@ -48,6 +51,7 @@
 /outputs/
 /exports/
 /imports/
+/fixtures/generated/
 *.tmp
 *.temp
 
