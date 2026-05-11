@@ -14,18 +14,24 @@
 /target-check/
 /target_verify/
 /target_verify*/
+/target-nextest/
+/nextest-target/
 **/*.rs.bk
 
 # Rust test, benchmark, and coverage output
 /coverage/
 /criterion/
+/llvm-cov-target/
 /tarpaulin-report.html
 /lcov.info
+/cobertura.xml
 /flamegraph.svg
 /perf.data
 /perf.data.old
 *.profraw
 *.profdata
+*.gcda
+*.gcno
 
 # Generated wasm/JS package output
 /pkg/
@@ -45,6 +51,7 @@
 *.ilk
 
 # Local app/test data and exports
+/scratch/
 /tmp/
 /temp/
 /output/
@@ -52,6 +59,11 @@
 /exports/
 /imports/
 /fixtures/generated/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
 *.tmp
 *.temp
 
@@ -70,6 +82,8 @@
 # Logs and crash dumps
 *.log
 *.trace
+*.trace.json
+*.trace.bin
 *.pid
 *.seed
 *.dmp
