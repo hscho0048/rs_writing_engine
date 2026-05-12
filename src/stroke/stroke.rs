@@ -16,6 +16,33 @@ pub fn next_stroke_id() -> String {
     format!("stroke_{id:016}")
 }
 
+pub fn reserve_stroke_sequence_after<'a>(stroke_ids: impl IntoIterator<Item = &'a str>) {
+    let Some(max_id) = stroke_ids
+        .into_iter()
+        .filter_map(parse_generated_stroke_id)
+        .max()
+    else {
+        return;
+    };
+    let target = max_id.saturating_add(1);
+    let mut current = STROKE_SEQUENCE.load(Ordering::Relaxed);
+    while current < target {
+        match STROKE_SEQUENCE.compare_exchange_weak(
+            current,
+            target,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => break,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+fn parse_generated_stroke_id(stroke_id: &str) -> Option<u64> {
+    stroke_id.strip_prefix("stroke_")?.parse().ok()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stroke {
     pub stroke_id: String,
@@ -39,7 +66,7 @@ impl Stroke {
         points: Vec<StrokePoint>,
         created_at: u64,
     ) -> Self {
-        let bounding_box = stroke_metrics::bounding_box(&points).inflate(style.width / 2.0);
+        let bounding_box = stroke_metrics::bounding_box(&points).inflate(style.width * 0.8);
         Self {
             stroke_id,
             page_id,
@@ -56,7 +83,7 @@ impl Stroke {
 
     pub fn refresh_metrics(&mut self) {
         self.bounding_box =
-            stroke_metrics::bounding_box(&self.points).inflate(self.style.width / 2.0);
+            stroke_metrics::bounding_box(&self.points).inflate(self.style.width * 0.8);
     }
 
     pub fn is_empty(&self) -> bool {

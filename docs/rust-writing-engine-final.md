@@ -518,7 +518,6 @@ Pen
 Pencil
 Marker
 Highlighter
-Brush
 ```
 
 각 도구는 다음 속성을 가진다.
@@ -542,7 +541,6 @@ Pen → 불투명, 필압 선택 가능
 Pencil → 필압과 기울기 적용 가능
 Marker → 넓은 폭, 낮은 압력 반응
 Highlighter → 투명도 적용, 텍스트 가독성 유지
-Brush → 굵기 변화 큼, 보간 강함
 ```
 
 ---

@@ -38,6 +38,14 @@ pub enum StylusButton {
     Other,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EraserMode {
+    #[default]
+    Partial,
+    Stroke,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InputEvent {
     pub event_type: InputEventType,
@@ -66,6 +74,14 @@ pub struct InputEvent {
     pub stylus_button: Option<StylusButton>,
     #[serde(default)]
     pub is_eraser_tip: bool,
+    #[serde(default)]
+    pub allow_touch_drawing: bool,
+    #[serde(default)]
+    pub eraser_mode: EraserMode,
+    #[serde(default)]
+    pub temporary_tool_type: Option<ToolType>,
+    #[serde(default)]
+    pub temporary_tool_width: Option<f32>,
     pub is_primary: bool,
 }
 
@@ -105,6 +121,10 @@ impl InputEvent {
             buttons: 0,
             stylus_button: None,
             is_eraser_tip: false,
+            allow_touch_drawing: false,
+            eraser_mode: EraserMode::Partial,
+            temporary_tool_type: None,
+            temporary_tool_width: None,
             is_primary: true,
         }
     }
@@ -119,10 +139,6 @@ impl InputEvent {
 
     pub fn has_stylus_eraser_intent(&self) -> bool {
         matches!(&self.pointer_type, PointerType::Pen)
-            && (self.is_eraser_tip
-                || matches!(
-                    &self.stylus_button,
-                    Some(StylusButton::Barrel | StylusButton::Eraser)
-                ))
+            && (self.is_eraser_tip || matches!(&self.stylus_button, Some(StylusButton::Eraser)))
     }
 }

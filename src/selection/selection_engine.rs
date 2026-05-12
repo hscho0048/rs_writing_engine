@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use crate::geometry::Point;
 use crate::storage::page_data::PageData;
+use crate::stroke::stroke::Stroke;
 
 use super::lasso_selection::LassoPath;
 
@@ -15,12 +17,81 @@ pub fn select_by_lasso(page: &PageData, lasso: &LassoPath) -> SelectionState {
         .strokes
         .iter()
         .filter(|stroke| {
-            stroke.bounding_box.intersects(&lasso_bounds)
-                && lasso.contains_point(stroke.bounding_box.center())
+            stroke.bounding_box.intersects(&lasso_bounds) && stroke_hits_lasso(stroke, lasso)
         })
         .map(|stroke| stroke.stroke_id.clone())
         .collect();
     SelectionState {
         selected_stroke_ids,
     }
+}
+
+fn stroke_hits_lasso(stroke: &Stroke, lasso: &LassoPath) -> bool {
+    if lasso.points.len() < 3 || stroke.points.is_empty() {
+        return false;
+    }
+
+    if lasso.contains_point(stroke.bounding_box.center()) {
+        return true;
+    }
+
+    if stroke
+        .points
+        .iter()
+        .any(|point| lasso.contains_point(Point::new(point.x, point.y)))
+    {
+        return true;
+    }
+
+    stroke.points.windows(2).any(|stroke_segment| {
+        let stroke_a = Point::new(stroke_segment[0].x, stroke_segment[0].y);
+        let stroke_b = Point::new(stroke_segment[1].x, stroke_segment[1].y);
+        closed_lasso_segments(&lasso.points)
+            .any(|(lasso_a, lasso_b)| segments_intersect(stroke_a, stroke_b, lasso_a, lasso_b))
+    })
+}
+
+fn closed_lasso_segments(points: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
+    points
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .chain(std::iter::once((points[points.len() - 1], points[0])))
+}
+
+fn segments_intersect(a: Point, b: Point, c: Point, d: Point) -> bool {
+    let ab_c = orientation(a, b, c);
+    let ab_d = orientation(a, b, d);
+    let cd_a = orientation(c, d, a);
+    let cd_b = orientation(c, d, b);
+
+    if ab_c == 0.0 && point_on_segment(a, c, b) {
+        return true;
+    }
+    if ab_d == 0.0 && point_on_segment(a, d, b) {
+        return true;
+    }
+    if cd_a == 0.0 && point_on_segment(c, a, d) {
+        return true;
+    }
+    if cd_b == 0.0 && point_on_segment(c, b, d) {
+        return true;
+    }
+
+    (ab_c > 0.0) != (ab_d > 0.0) && (cd_a > 0.0) != (cd_b > 0.0)
+}
+
+fn orientation(a: Point, b: Point, c: Point) -> f32 {
+    let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if cross.abs() < 0.0001 {
+        0.0
+    } else {
+        cross
+    }
+}
+
+fn point_on_segment(a: Point, point: Point, b: Point) -> bool {
+    point.x >= a.x.min(b.x) - 0.0001
+        && point.x <= a.x.max(b.x) + 0.0001
+        && point.y >= a.y.min(b.y) - 0.0001
+        && point.y <= a.y.max(b.y) + 0.0001
 }

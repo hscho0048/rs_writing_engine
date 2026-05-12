@@ -29,6 +29,7 @@ cargo about generate about.hbs > THIRD_PARTY_NOTICES.md
 
 Current implementation notes:
 
-- PDF export is implemented inside this repository and does not add a PDF library dependency.
+- PDF export is implemented inside this repository and does not add a PDF writer dependency.
+- PDF text extraction uses `flate2` to decode Flate-compressed content streams before reading basic PDF text operators.
 - OCR is an integration boundary only. The engine stores OCR results supplied by the caller and does not bundle an OCR model, font, dataset, or cloud OCR SDK.
 - `wasm-bindgen` is optional behind the `wasm` feature and should be included in release notices only for WASM builds.

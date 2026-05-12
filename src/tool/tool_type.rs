@@ -7,10 +7,10 @@ pub enum ToolType {
     Pen,
     Ballpoint,
     FountainPen,
+    #[serde(alias = "brush")]
     Pencil,
     Marker,
     Highlighter,
-    Brush,
     Eraser,
     Lasso,
     Shape,
@@ -27,7 +27,6 @@ impl ToolType {
                 | ToolType::Pencil
                 | ToolType::Marker
                 | ToolType::Highlighter
-                | ToolType::Brush
         )
     }
 

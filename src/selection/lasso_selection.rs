@@ -20,11 +20,10 @@ impl LassoPath {
         let mut inside = false;
         let mut previous = self.points[self.points.len() - 1];
         for current in &self.points {
+            let dy = previous.y - current.y;
             let intersects = ((current.y > point.y) != (previous.y > point.y))
-                && (point.x
-                    < (previous.x - current.x) * (point.y - current.y)
-                        / ((previous.y - current.y).max(f32::EPSILON))
-                        + current.x);
+                && dy.abs() > f32::EPSILON
+                && (point.x < (previous.x - current.x) * (point.y - current.y) / dy + current.x);
             if intersects {
                 inside = !inside;
             }

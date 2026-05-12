@@ -32,6 +32,10 @@ impl TouchBlocker {
             return InputDisposition::Palm;
         }
 
+        if event.allow_touch_drawing && event.is_primary {
+            return InputDisposition::Draw;
+        }
+
         if is_gesture_mode {
             return InputDisposition::Gesture;
         }

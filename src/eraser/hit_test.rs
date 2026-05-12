@@ -2,11 +2,12 @@ use crate::geometry::Point;
 use crate::stroke::stroke::Stroke;
 
 pub fn stroke_intersects_circle(stroke: &Stroke, center: Point, radius: f32) -> bool {
+    let effective_radius = radius + stroke.style.width * 0.5;
     let hit_rect = crate::geometry::Rect::new(
-        center.x - radius,
-        center.y - radius,
-        radius * 2.0,
-        radius * 2.0,
+        center.x - effective_radius,
+        center.y - effective_radius,
+        effective_radius * 2.0,
+        effective_radius * 2.0,
     );
     if !stroke.bounding_box.intersects(&hit_rect) {
         return false;
@@ -15,13 +16,13 @@ pub fn stroke_intersects_circle(stroke: &Stroke, center: Point, radius: f32) -> 
     stroke
         .points
         .iter()
-        .any(|point| Point::new(point.x, point.y).distance_to(center) <= radius)
+        .any(|point| Point::new(point.x, point.y).distance_to(center) <= effective_radius)
         || stroke.points.windows(2).any(|pair| {
             segment_distance_to_point(
                 Point::new(pair[0].x, pair[0].y),
                 Point::new(pair[1].x, pair[1].y),
                 center,
-            ) <= radius
+            ) <= effective_radius
         })
 }
 

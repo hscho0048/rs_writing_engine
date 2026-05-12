@@ -35,7 +35,6 @@ Use `Run all tool test` to exercise every exposed tool in one pass:
 - Pencil
 - Marker
 - Highlighter
-- Brush
 - Eraser
 - Lasso
 - Shape

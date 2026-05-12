@@ -40,7 +40,7 @@ impl StrokeStyle {
             is_highlighter: false,
             pressure_enabled: true,
             tilt_enabled: false,
-            smoothing_level: 0.45,
+            smoothing_level: 0.08,
         }
     }
 
@@ -53,7 +53,7 @@ impl StrokeStyle {
             is_highlighter: true,
             pressure_enabled: false,
             tilt_enabled: false,
-            smoothing_level: 0.25,
+            smoothing_level: 0.12,
         }
     }
 
@@ -62,7 +62,7 @@ impl StrokeStyle {
             return self.width;
         }
         let clamped = pressure.clamp(0.05, 1.0);
-        self.width * (0.55 + clamped * 0.45)
+        self.width * pressure_curve(clamped, 0.62, 0.42, 0.72)
     }
 
     pub fn effective_width_for_point(&self, tool_type: &ToolType, point: &StrokePoint) -> f32 {
@@ -84,25 +84,51 @@ impl StrokeStyle {
             0.0
         };
 
-        let factor = match tool_type {
-            ToolType::Pen | ToolType::Ballpoint | ToolType::Marker => {
-                (0.82 + pressure * 0.22) * (1.0 - speed_norm * 0.08)
+        let (factor, min_width, max_width) = match tool_type {
+            ToolType::Ballpoint => {
+                let pressure_factor = pressure_curve(pressure, 0.68, 0.40, 0.72);
+                (
+                    pressure_factor * (1.0 - speed_norm * 0.025),
+                    self.width * 0.58,
+                    self.width * 1.14,
+                )
+            }
+            ToolType::Pen | ToolType::Marker => {
+                let pressure_factor = pressure_curve(pressure, 0.78, 0.30, 0.78);
+                (
+                    pressure_factor * (1.0 - speed_norm * 0.03),
+                    self.width * 0.62,
+                    self.width * 1.18,
+                )
             }
             ToolType::FountainPen => {
-                (0.42 + pressure * 0.70) * (1.0 + tilt * 0.50) * (1.0 - speed_norm * 0.18)
+                let pressure_factor = pressure_curve(pressure, 0.26, 1.12, 0.70);
+                (
+                    pressure_factor * (1.0 + tilt * 0.38) * (1.0 - speed_norm * 0.12),
+                    self.width * 0.24,
+                    self.width * 1.72,
+                )
             }
             ToolType::Pencil => {
-                (0.36 + pressure * 0.78) * (1.0 + tilt * 0.38) * (1.0 - speed_norm * 0.10)
+                let pressure_factor = pressure_curve(pressure, 0.48, 0.52, 0.64);
+                (
+                    pressure_factor * (1.0 + tilt * 0.22) * (1.0 - speed_norm * 0.04),
+                    self.width * 0.42,
+                    self.width * 1.34,
+                )
             }
-            ToolType::Brush => {
-                (0.18 + pressure.powf(1.35) * 1.42)
-                    * (1.0 + tilt * 0.28)
-                    * (1.0 - speed_norm * 0.24)
-            }
-            ToolType::Highlighter => 1.0,
-            _ => 0.55 + pressure * 0.45,
+            ToolType::Highlighter => (1.0, self.width, self.width),
+            _ => (
+                pressure_curve(pressure, 0.62, 0.42, 0.72),
+                self.width * 0.45,
+                self.width * 1.45,
+            ),
         };
 
-        (self.width * factor).clamp(0.35, self.width * 1.85)
+        (self.width * factor).clamp(min_width.max(0.25), max_width.max(0.35))
     }
+}
+
+fn pressure_curve(pressure: f32, floor: f32, range: f32, gamma: f32) -> f32 {
+    floor + pressure.clamp(0.05, 1.0).powf(gamma) * range
 }

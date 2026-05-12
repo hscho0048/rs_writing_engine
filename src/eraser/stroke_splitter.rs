@@ -5,24 +5,70 @@ use crate::stroke::stroke_point::StrokePoint;
 
 use super::hit_test::point_hits_eraser;
 
-pub fn split_stroke_at_eraser_contact(stroke: &Stroke, center: Point, radius: f32) -> Vec<Stroke> {
+pub fn split_stroke_at_eraser_contact(
+    stroke: &Stroke,
+    center: Point,
+    radius: f32,
+) -> Option<Vec<Stroke>> {
+    split_stroke_at_eraser_contacts(stroke, &[center], radius)
+}
+
+pub fn split_stroke_at_eraser_contacts(
+    stroke: &Stroke,
+    centers: &[Point],
+    radius: f32,
+) -> Option<Vec<Stroke>> {
     if stroke.points.is_empty() {
-        return Vec::new();
+        return None;
+    }
+    if centers.is_empty() {
+        return None;
+    }
+
+    if stroke.points.len() == 1 {
+        let point = Point::new(stroke.points[0].x, stroke.points[0].y);
+        return centers
+            .iter()
+            .any(|center| point_hits_eraser(point, *center, radius))
+            .then(Vec::new);
     }
 
     let mut segments: Vec<Vec<StrokePoint>> = Vec::new();
     let mut current = Vec::new();
     let mut removed_any = false;
 
-    for point in &stroke.points {
-        let hit = point_hits_eraser(Point::new(point.x, point.y), center, radius);
-        if hit {
+    for pair in stroke.points.windows(2) {
+        let start = &pair[0];
+        let end = &pair[1];
+        let mut cuts = vec![0.0];
+        for center in centers {
+            cuts.extend(segment_circle_intersections(start, end, *center, radius));
+        }
+        cuts.push(1.0);
+        cuts.sort_by(|a, b| a.total_cmp(b));
+        cuts.dedup_by(|a, b| (*a - *b).abs() <= 0.0001);
+
+        for interval in cuts.windows(2) {
+            let t0 = interval[0];
+            let t1 = interval[1];
+            if (t1 - t0).abs() <= f32::EPSILON {
+                continue;
+            }
+
+            let mid = interpolate_point(start, end, (t0 + t1) * 0.5);
+            let hit = centers
+                .iter()
+                .any(|center| point_hits_eraser(Point::new(mid.x, mid.y), *center, radius));
+            if !hit {
+                push_segment_point(&mut current, interpolate_point(start, end, t0));
+                push_segment_point(&mut current, interpolate_point(start, end, t1));
+                continue;
+            }
+
             removed_any = true;
             if !current.is_empty() {
                 segments.push(std::mem::take(&mut current));
             }
-        } else {
-            current.push(point.clone());
         }
     }
 
@@ -31,14 +77,31 @@ pub fn split_stroke_at_eraser_contact(stroke: &Stroke, center: Point, radius: f3
     }
 
     if !removed_any {
-        return Vec::new();
+        return None;
     }
 
-    segments
-        .into_iter()
-        .filter(|points| !points.is_empty())
-        .map(|points| replacement_stroke(stroke, points))
-        .collect()
+    Some(
+        segments
+            .into_iter()
+            .filter(|points| keeps_visible_segment(points, stroke.style.width, radius))
+            .map(|points| replacement_stroke(stroke, points))
+            .collect(),
+    )
+}
+
+fn keeps_visible_segment(points: &[StrokePoint], stroke_width: f32, eraser_radius: f32) -> bool {
+    points.len() >= 2 && polyline_length(points) >= stroke_width.max(eraser_radius * 0.25).max(1.5)
+}
+
+fn polyline_length(points: &[StrokePoint]) -> f32 {
+    points
+        .windows(2)
+        .map(|pair| {
+            let dx = pair[1].x - pair[0].x;
+            let dy = pair[1].y - pair[0].y;
+            (dx * dx + dy * dy).sqrt()
+        })
+        .sum()
 }
 
 fn replacement_stroke(original: &Stroke, points: Vec<StrokePoint>) -> Stroke {
@@ -54,4 +117,68 @@ fn replacement_stroke(original: &Stroke, points: Vec<StrokePoint>) -> Stroke {
     stroke.audio_time_ms = original.audio_time_ms;
     stroke.owner_id = original.owner_id.clone();
     stroke
+}
+
+fn push_segment_point(segment: &mut Vec<StrokePoint>, point: StrokePoint) {
+    if segment.last().is_some_and(|last| {
+        let dx = last.x - point.x;
+        let dy = last.y - point.y;
+        dx * dx + dy * dy <= 0.0001
+    }) {
+        return;
+    }
+    segment.push(point);
+}
+
+fn segment_circle_intersections(
+    start: &StrokePoint,
+    end: &StrokePoint,
+    center: Point,
+    radius: f32,
+) -> Vec<f32> {
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let a = dx * dx + dy * dy;
+    if a <= f32::EPSILON {
+        return Vec::new();
+    }
+
+    let fx = start.x - center.x;
+    let fy = start.y - center.y;
+    let b = 2.0 * (fx * dx + fy * dy);
+    let c = fx * fx + fy * fy - radius * radius;
+    let discriminant = b * b - 4.0 * a * c;
+    if discriminant < 0.0 {
+        return Vec::new();
+    }
+
+    let sqrt_discriminant = discriminant.sqrt();
+    let mut intersections = [
+        (-b - sqrt_discriminant) / (2.0 * a),
+        (-b + sqrt_discriminant) / (2.0 * a),
+    ]
+    .into_iter()
+    .filter(|t| *t > 0.0 && *t < 1.0)
+    .collect::<Vec<_>>();
+    intersections.sort_by(|a, b| a.total_cmp(b));
+    intersections.dedup_by(|a, b| (*a - *b).abs() <= 0.0001);
+    intersections
+}
+
+fn interpolate_point(start: &StrokePoint, end: &StrokePoint, t: f32) -> StrokePoint {
+    let lerp = |a: f32, b: f32| a + (b - a) * t;
+    StrokePoint {
+        x: lerp(start.x, end.x),
+        y: lerp(start.y, end.y),
+        pressure: lerp(start.pressure, end.pressure),
+        timestamp: (start.timestamp as f32 + (end.timestamp as f32 - start.timestamp as f32) * t)
+            .max(0.0)
+            .round() as u64,
+        speed: lerp(start.speed, end.speed),
+        tilt_x: lerp(start.tilt_x, end.tilt_x),
+        tilt_y: lerp(start.tilt_y, end.tilt_y),
+        azimuth: lerp(start.azimuth, end.azimuth),
+        altitude: lerp(start.altitude, end.altitude),
+        twist: lerp(start.twist, end.twist),
+    }
 }

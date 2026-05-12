@@ -30,4 +30,19 @@ impl EraserEngine {
             .filter(|stroke| stroke_intersects_circle(stroke, center, self.radius))
             .collect()
     }
+
+    pub fn hit_strokes_along_path<'a>(
+        &self,
+        page: &'a PageData,
+        centers: &[Point],
+    ) -> Vec<&'a Stroke> {
+        page.strokes
+            .iter()
+            .filter(|stroke| {
+                centers
+                    .iter()
+                    .any(|center| stroke_intersects_circle(stroke, *center, self.radius))
+            })
+            .collect()
+    }
 }

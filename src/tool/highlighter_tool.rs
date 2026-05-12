@@ -9,6 +9,6 @@ pub fn default_style() -> StrokeStyle {
         is_highlighter: true,
         pressure_enabled: false,
         tilt_enabled: false,
-        smoothing_level: 0.25,
+        smoothing_level: 0.12,
     }
 }

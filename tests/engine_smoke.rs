@@ -1,10 +1,15 @@
+use std::collections::HashSet;
+
 use writing_engine::geometry::Rect;
 use writing_engine::input::pointer_state::PointerState;
 use writing_engine::input::touch_blocker::{InputDisposition, TouchBlocker};
 use writing_engine::render::render_layer::RenderLayerKind;
+use writing_engine::stroke::stroke::Stroke;
+use writing_engine::stroke::stroke_point::StrokePoint;
 use writing_engine::{
-    InputEvent, InputEventType, OcrResult, PageViewRequest, PdfExportOptions, PointerType,
-    StylusButton, ToolType, WorkspaceEngine, WritingEngine,
+    DocumentData, EraserMode, InputEvent, InputEventType, OcrResult, PageViewRequest,
+    PdfExportOptions, PointerType, StrokeStyle, StylusButton, ToolType, WorkspaceEngine,
+    WritingEngine,
 };
 
 fn event(
@@ -114,6 +119,56 @@ fn pen_stroke_is_committed_on_pointer_up() {
 }
 
 #[test]
+fn loaded_document_advances_generated_stroke_ids() {
+    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    let existing = Stroke::new(
+        "stroke_0000000000000099".to_string(),
+        "page_001".to_string(),
+        ToolType::Pen,
+        StrokeStyle::pen("#000000", 2.0),
+        vec![
+            StrokePoint::new(20.0, 20.0, 1),
+            StrokePoint::new(120.0, 20.0, 2),
+        ],
+        1,
+    );
+    document
+        .get_page_mut("page_001")
+        .unwrap()
+        .add_stroke(existing.clone());
+
+    let mut engine = WritingEngine::from_document(document);
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        909,
+        30.0,
+        80.0,
+        10,
+    ));
+    let packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Pen,
+        909,
+        160.0,
+        80.0,
+        11,
+    ));
+
+    let new_id = &packet.render_items[0].stroke_id;
+    assert_ne!(new_id, &existing.stroke_id);
+    assert!(new_id > &existing.stroke_id);
+
+    let page = engine.document().get_page("page_001").unwrap();
+    let unique_ids: HashSet<_> = page
+        .strokes
+        .iter()
+        .map(|stroke| stroke.stroke_id.as_str())
+        .collect();
+    assert_eq!(unique_ids.len(), page.strokes.len());
+}
+
+#[test]
 fn touch_input_is_blocked_outside_gesture_mode() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     engine.set_tool(ToolType::Pen);
@@ -145,6 +200,38 @@ fn touch_input_is_blocked_outside_gesture_mode() {
 }
 
 #[test]
+fn explicitly_allowed_primary_touch_can_draw() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Pen);
+
+    let mut down = event(
+        InputEventType::PointerDown,
+        PointerType::Touch,
+        10.0,
+        10.0,
+        1,
+    );
+    down.allow_touch_drawing = true;
+    let mut move_event = event(
+        InputEventType::PointerMove,
+        PointerType::Touch,
+        20.0,
+        20.0,
+        2,
+    );
+    move_event.allow_touch_drawing = true;
+    let mut up = event(InputEventType::PointerUp, PointerType::Touch, 30.0, 30.0, 3);
+    up.allow_touch_drawing = true;
+
+    engine.handle_pointer_event(down);
+    engine.handle_pointer_event(move_event);
+    engine.handle_pointer_event(up);
+
+    let page = engine.document().get_page("page_001").unwrap();
+    assert_eq!(page.strokes.len(), 1);
+}
+
+#[test]
 fn palm_rejection_classifies_large_touch_and_pen_overlap() {
     let mut large_touch = event(
         InputEventType::PointerDown,
@@ -155,6 +242,7 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
     );
     large_touch.contact_width = Some(48.0);
     large_touch.contact_height = Some(42.0);
+    large_touch.allow_touch_drawing = true;
 
     assert_eq!(
         TouchBlocker::classify(&large_touch, &PointerState::default(), true),
@@ -386,12 +474,167 @@ fn eraser_splits_stroke_and_undo_restores_original() {
 }
 
 #[test]
+fn eraser_splits_sparse_segment_instead_of_deleting_whole_stroke() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        610,
+        10.0,
+        100.0,
+        1,
+    ));
+    let original_packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Pen,
+        610,
+        110.0,
+        100.0,
+        2,
+    ));
+    let original_id = original_packet.render_items[0].stroke_id.clone();
+
+    let erase_packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Eraser,
+        611,
+        60.0,
+        100.0,
+        3,
+    ));
+
+    assert_eq!(erase_packet.deleted_stroke_ids, vec![original_id.clone()]);
+    assert_eq!(erase_packet.render_items.len(), 2);
+    assert!(erase_packet
+        .render_items
+        .iter()
+        .all(|item| item.stroke_id != original_id));
+
+    let page = engine.document().get_page("page_001").unwrap();
+    assert_eq!(page.strokes.len(), 2);
+    assert!(page.strokes.iter().all(|stroke| stroke.points.len() >= 2));
+    assert!(!page
+        .strokes
+        .iter()
+        .any(|stroke| stroke.stroke_id == original_id));
+
+    engine.undo();
+    let page = engine.document().get_page("page_001").unwrap();
+    assert_eq!(page.strokes.len(), 1);
+    assert_eq!(page.strokes[0].stroke_id, original_id);
+}
+
+#[test]
+fn partial_eraser_samples_move_path_and_removes_midpoint_remnant() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        612,
+        10.0,
+        100.0,
+        1,
+    ));
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerMove,
+        ToolType::Pen,
+        612,
+        120.0,
+        100.0,
+        2,
+    ));
+    let original_packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Pen,
+        612,
+        240.0,
+        100.0,
+        3,
+    ));
+    let original_id = original_packet.render_items[0].stroke_id.clone();
+
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Eraser,
+        613,
+        80.0,
+        100.0,
+        4,
+    ));
+    let erase_packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerMove,
+        ToolType::Eraser,
+        613,
+        160.0,
+        100.0,
+        5,
+    ));
+
+    assert!(!erase_packet.deleted_stroke_ids.is_empty());
+    let page = engine.document().get_page("page_001").unwrap();
+    assert!(!page
+        .strokes
+        .iter()
+        .any(|stroke| stroke.stroke_id == original_id));
+    assert!(page
+        .strokes
+        .iter()
+        .all(|stroke| { stroke.bounding_box.right() < 78.0 || stroke.bounding_box.x > 162.0 }));
+}
+
+#[test]
+fn stroke_eraser_deletes_entire_hit_stroke() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        620,
+        10.0,
+        100.0,
+        1,
+    ));
+    let original_packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Pen,
+        620,
+        110.0,
+        100.0,
+        2,
+    ));
+    let original_id = original_packet.render_items[0].stroke_id.clone();
+
+    let mut erase_event = tool_event(
+        InputEventType::PointerDown,
+        ToolType::Eraser,
+        621,
+        60.0,
+        100.0,
+        3,
+    );
+    erase_event.eraser_mode = EraserMode::Stroke;
+    let erase_packet = engine.handle_pointer_event(erase_event);
+
+    assert_eq!(erase_packet.deleted_stroke_ids, vec![original_id.clone()]);
+    assert!(erase_packet.render_items.is_empty());
+    assert!(engine
+        .document()
+        .get_page("page_001")
+        .unwrap()
+        .strokes
+        .is_empty());
+
+    engine.undo();
+    let page = engine.document().get_page("page_001").unwrap();
+    assert_eq!(page.strokes.len(), 1);
+    assert_eq!(page.strokes[0].stroke_id, original_id);
+}
+
+#[test]
 fn production_pen_families_have_distinct_width_dynamics() {
     let tool_ranges = [
         (ToolType::Ballpoint, 700_u64),
         (ToolType::FountainPen, 710),
         (ToolType::Pencil, 720),
-        (ToolType::Brush, 730),
         (ToolType::Highlighter, 740),
     ];
     let mut ranges = Vec::new();
@@ -458,20 +701,185 @@ fn production_pen_families_have_distinct_width_dynamics() {
         .iter()
         .find(|(tool, ..)| *tool == ToolType::Pencil)
         .unwrap();
-    let brush = ranges
-        .iter()
-        .find(|(tool, ..)| *tool == ToolType::Brush)
-        .unwrap();
     let highlighter = ranges
         .iter()
         .find(|(tool, ..)| *tool == ToolType::Highlighter)
         .unwrap();
 
+    assert!(ballpoint.2 > ballpoint.1);
     assert!(ballpoint.2 - ballpoint.1 < fountain.2 - fountain.1);
     assert!(fountain.2 > ballpoint.2);
-    assert!(brush.2 > fountain.2);
     assert!(pencil.3 < 1.0);
     assert!((highlighter.2 - highlighter.1).abs() < 0.01);
+}
+
+#[test]
+fn same_tool_pointer_event_preserves_configured_style() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::FountainPen);
+    let mut style = StrokeStyle::pen("#101010", 9.0);
+    style.pressure_enabled = true;
+    style.smoothing_level = 0.0;
+    engine.set_style(style);
+
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::FountainPen,
+        760,
+        10.0,
+        10.0,
+        1,
+    ));
+    let packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::FountainPen,
+        760,
+        60.0,
+        20.0,
+        2,
+    ));
+
+    assert_eq!(packet.render_items[0].width, 9.0);
+}
+
+#[test]
+fn lasso_selects_stroke_when_path_crosses_segment() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    let original_packet = {
+        engine.handle_pointer_event(tool_event(
+            InputEventType::PointerDown,
+            ToolType::Pen,
+            770,
+            10.0,
+            100.0,
+            1,
+        ));
+        engine.handle_pointer_event(tool_event(
+            InputEventType::PointerMove,
+            ToolType::Pen,
+            770,
+            220.0,
+            100.0,
+            2,
+        ));
+        engine.handle_pointer_event(tool_event(
+            InputEventType::PointerUp,
+            ToolType::Pen,
+            770,
+            420.0,
+            100.0,
+            3,
+        ))
+    };
+    let original_id = original_packet.render_items[0].stroke_id.clone();
+
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Lasso,
+        771,
+        60.0,
+        80.0,
+        4,
+    ));
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerMove,
+        ToolType::Lasso,
+        771,
+        120.0,
+        80.0,
+        5,
+    ));
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerMove,
+        ToolType::Lasso,
+        771,
+        120.0,
+        120.0,
+        6,
+    ));
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerMove,
+        ToolType::Lasso,
+        771,
+        60.0,
+        120.0,
+        7,
+    ));
+    let packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Lasso,
+        771,
+        60.0,
+        80.0,
+        8,
+    ));
+
+    assert_eq!(packet.selected_stroke_ids, vec![original_id]);
+}
+
+#[test]
+fn selected_strokes_can_move_scale_recolor_and_undo() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    let packet = {
+        engine.handle_pointer_event(tool_event(
+            InputEventType::PointerDown,
+            ToolType::Pen,
+            780,
+            100.0,
+            100.0,
+            1,
+        ));
+        engine.handle_pointer_event(tool_event(
+            InputEventType::PointerUp,
+            ToolType::Pen,
+            780,
+            160.0,
+            120.0,
+            2,
+        ))
+    };
+    let stroke_id = packet.render_items[0].stroke_id.clone();
+    let original = engine.document().get_page("page_001").unwrap().strokes[0].clone();
+    engine
+        .document_mut()
+        .get_page_mut("page_001")
+        .unwrap()
+        .selected_stroke_ids = vec![stroke_id.clone()];
+
+    let move_packet = engine.translate_selection("page_001", 20.0, 10.0, 3);
+    assert_eq!(move_packet.selected_stroke_ids, vec![stroke_id.clone()]);
+    let moved = &engine.document().get_page("page_001").unwrap().strokes[0];
+    assert!((moved.points[0].x - (original.points[0].x + 20.0)).abs() < 0.01);
+    assert!((moved.points[0].y - (original.points[0].y + 10.0)).abs() < 0.01);
+
+    engine.undo();
+    let restored = &engine.document().get_page("page_001").unwrap().strokes[0];
+    assert!((restored.points[0].x - original.points[0].x).abs() < 0.01);
+    assert!((restored.points[0].y - original.points[0].y).abs() < 0.01);
+
+    engine.set_selection_color("page_001", "#ff0000".to_string(), 4);
+    assert_eq!(
+        engine.document().get_page("page_001").unwrap().strokes[0]
+            .style
+            .color,
+        "#ff0000"
+    );
+    engine.undo();
+    assert_eq!(
+        engine.document().get_page("page_001").unwrap().strokes[0]
+            .style
+            .color,
+        original.style.color
+    );
+
+    engine.scale_selection("page_001", 100.0, 100.0, 1.5, 1.5, 5);
+    let scaled = &engine.document().get_page("page_001").unwrap().strokes[0];
+    assert!(scaled.style.width > original.style.width);
+    assert!((scaled.points[1].x - 190.0).abs() < 0.01);
+    engine.undo();
+    let restored = &engine.document().get_page("page_001").unwrap().strokes[0];
+    assert!((restored.style.width - original.style.width).abs() < 0.01);
+    assert!((restored.points[1].x - original.points[1].x).abs() < 0.01);
 }
 
 #[test]
@@ -503,7 +911,7 @@ fn stylus_barrel_button_temporarily_uses_eraser() {
     ));
     let original_id = original_packet.render_items[0].stroke_id.clone();
 
-    let mut erase_event = tool_event(
+    let mut plain_barrel_event = tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         611,
@@ -511,7 +919,27 @@ fn stylus_barrel_button_temporarily_uses_eraser() {
         100.0,
         4,
     );
+    plain_barrel_event.stylus_button = Some(StylusButton::Barrel);
+
+    let plain_barrel_packet = engine.handle_pointer_event(plain_barrel_event.clone());
+
+    assert!(plain_barrel_packet.deleted_stroke_ids.is_empty());
+    assert_eq!(plain_barrel_packet.render_items[0].tool_type, ToolType::Pen);
+
+    plain_barrel_event.event_type = InputEventType::PointerCancel;
+    engine.handle_pointer_event(plain_barrel_event);
+
+    let mut erase_event = tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        612,
+        90.0,
+        100.0,
+        5,
+    );
     erase_event.stylus_button = Some(StylusButton::Barrel);
+    erase_event.temporary_tool_type = Some(ToolType::Eraser);
+    erase_event.temporary_tool_width = Some(24.0);
 
     let erase_packet = engine.handle_pointer_event(erase_event);
 
@@ -522,7 +950,7 @@ fn stylus_barrel_button_temporarily_uses_eraser() {
         PointerType::Pen,
         250.0,
         250.0,
-        5,
+        6,
     ));
     assert_eq!(preview_packet.render_items[0].tool_type, ToolType::Pen);
 }
@@ -535,7 +963,6 @@ fn all_frontend_tools_have_testable_engine_behavior() {
         ToolType::FountainPen,
         ToolType::Pencil,
         ToolType::Highlighter,
-        ToolType::Brush,
         ToolType::Shape,
     ];
 

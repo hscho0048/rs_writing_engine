@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::storage::document_data::DocumentData;
 use crate::storage::page_data::PageData;
 
+use super::pdf_text_extractor::extract_pdf_text_pages;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PdfImportOptions {
     pub document_id: String,
@@ -49,6 +51,7 @@ pub fn import_pdf_document(
         options.default_width.max(1.0),
         options.default_height.max(1.0),
     ));
+    let page_texts = extract_pdf_text_pages(pdf_bytes);
 
     let mut document = DocumentData::new(
         options.document_id,
@@ -69,6 +72,10 @@ pub fn import_pdf_document(
             options.source_pdf_id,
             page_index + 1
         ));
+        page.pdf_text = page_texts
+            .iter()
+            .find(|page_text| page_text.page_number == page_index + 1)
+            .map(|page_text| page_text.text.clone());
         document.pages.push(page);
     }
 

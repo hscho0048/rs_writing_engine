@@ -5,7 +5,6 @@ const ALL_TOOLS = [
   "pencil",
   "marker",
   "highlighter",
-  "brush",
   "eraser",
   "lasso",
   "shape",
@@ -495,7 +494,7 @@ function runAllToolTest() {
   testLog.replaceChildren();
   appendLog("Running tool test...");
 
-  const writingTools = ["pen", "pencil", "marker", "highlighter", "brush", "shape"];
+  const writingTools = ["pen", "pencil", "marker", "highlighter", "shape"];
   writingTools.forEach((tool, index) => {
     const before = committedItems.size;
     drawSyntheticStroke(tool, 90, 80 + index * 54, 330, 108 + index * 54, 1000 + index);

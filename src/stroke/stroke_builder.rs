@@ -115,9 +115,9 @@ impl StrokeBuilder {
     }
 
     fn smoothed_points(&self) -> Vec<StrokePoint> {
-        let radius = if self.style.smoothing_level >= 0.7 {
+        let radius = if self.style.smoothing_level >= 0.95 {
             2
-        } else if self.style.smoothing_level >= 0.25 {
+        } else if self.style.smoothing_level >= 0.85 {
             1
         } else {
             0

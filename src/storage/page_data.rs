@@ -12,6 +12,8 @@ pub struct PageData {
     pub rotation: f32,
     pub template_id: Option<String>,
     pub background: Option<String>,
+    #[serde(default)]
+    pub pdf_text: Option<String>,
     pub strokes: Vec<Stroke>,
     pub annotations: Vec<AnnotationData>,
     pub selected_stroke_ids: Vec<String>,
@@ -27,6 +29,7 @@ impl PageData {
             rotation: 0.0,
             template_id: None,
             background: None,
+            pdf_text: None,
             strokes: Vec::new(),
             annotations: Vec::new(),
             selected_stroke_ids: Vec::new(),

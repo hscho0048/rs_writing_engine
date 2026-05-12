@@ -129,6 +129,35 @@ impl RenderPacket {
         }
     }
 
+    pub fn updates(
+        page_id: impl Into<String>,
+        updated_strokes: &[Stroke],
+        dirty_rects: Vec<Rect>,
+        selected_stroke_ids: Vec<String>,
+        revision: u64,
+    ) -> Self {
+        let mut dirty_regions: Vec<DirtyRegion> =
+            dirty_rects.into_iter().map(DirtyRegion::new).collect();
+        dirty_regions.extend(
+            updated_strokes
+                .iter()
+                .map(|stroke| DirtyRegion::new(stroke.bounding_box)),
+        );
+
+        Self {
+            page_id: page_id.into(),
+            render_items: updated_strokes
+                .iter()
+                .map(|stroke| RenderItem::from_stroke(stroke, false))
+                .collect(),
+            dirty_regions,
+            deleted_stroke_ids: Vec::new(),
+            selected_stroke_ids,
+            full_redraw: false,
+            revision,
+        }
+    }
+
     pub fn selection(
         page_id: impl Into<String>,
         selected_stroke_ids: Vec<String>,
