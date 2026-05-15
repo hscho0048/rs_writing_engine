@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 use crate::storage::document_data::DocumentData;
 use crate::storage::page_data::PageData;
 
-use super::pdf_text_extractor::extract_pdf_text_pages;
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PdfImportOptions {
     pub document_id: String,
@@ -45,13 +43,11 @@ pub fn import_pdf_document(
         return Err(PdfImportError::NotPdf);
     }
 
-    let text = String::from_utf8_lossy(pdf_bytes);
-    let page_count = detect_page_count(&text).max(1);
-    let (width, height) = detect_media_box(&text).unwrap_or((
+    let page_count = detect_page_count(pdf_bytes).max(1);
+    let (width, height) = detect_media_box(pdf_bytes).unwrap_or((
         options.default_width.max(1.0),
         options.default_height.max(1.0),
     ));
-    let page_texts = extract_pdf_text_pages(pdf_bytes);
 
     let mut document = DocumentData::new(
         options.document_id,
@@ -72,31 +68,32 @@ pub fn import_pdf_document(
             options.source_pdf_id,
             page_index + 1
         ));
-        page.pdf_text = page_texts
-            .iter()
-            .find(|page_text| page_text.page_number == page_index + 1)
-            .map(|page_text| page_text.text.clone());
         document.pages.push(page);
     }
 
     Ok(document)
 }
 
-fn detect_page_count(text: &str) -> usize {
-    text.match_indices("/Type")
-        .filter(|(index, _)| {
-            let tail = &text[*index..text.len().min(*index + 40)];
-            tail.contains("/Page") && !tail.contains("/Pages")
-        })
-        .count()
+fn detect_page_count(pdf_bytes: &[u8]) -> usize {
+    let mut count = 0;
+    let mut cursor = 0;
+    while let Some(index) = find_bytes(pdf_bytes, b"/Type", cursor) {
+        let tail = &pdf_bytes[index..pdf_bytes.len().min(index + 48)];
+        if contains_bytes(tail, b"/Page") && !contains_bytes(tail, b"/Pages") {
+            count += 1;
+        }
+        cursor = index + b"/Type".len();
+    }
+    count
 }
 
-fn detect_media_box(text: &str) -> Option<(f32, f32)> {
-    let index = text.find("/MediaBox")?;
-    let tail = &text[index..text.len().min(index + 180)];
-    let start = tail.find('[')?;
-    let end = tail[start..].find(']')? + start;
-    let values: Vec<f32> = tail[start + 1..end]
+fn detect_media_box(pdf_bytes: &[u8]) -> Option<(f32, f32)> {
+    let index = find_bytes(pdf_bytes, b"/MediaBox", 0)?;
+    let tail = &pdf_bytes[index..pdf_bytes.len().min(index + 180)];
+    let start = tail.iter().position(|byte| *byte == b'[')?;
+    let end = tail[start..].iter().position(|byte| *byte == b']')? + start;
+    let values: Vec<f32> = std::str::from_utf8(&tail[start + 1..end])
+        .ok()?
         .split(|ch: char| ch.is_ascii_whitespace())
         .filter_map(|part| part.parse::<f32>().ok())
         .collect();
@@ -110,6 +107,20 @@ fn detect_media_box(text: &str) -> Option<(f32, f32)> {
     } else {
         None
     }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from >= haystack.len() {
+        return None;
+    }
+    haystack[from..]
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .map(|index| index + from)
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    find_bytes(haystack, needle, 0).is_some()
 }
 
 #[cfg(test)]

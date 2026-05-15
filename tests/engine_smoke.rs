@@ -68,6 +68,7 @@ fn pressure_event(
     event
 }
 
+#[allow(clippy::too_many_arguments)]
 fn styled_tool_event(
     event_type: InputEventType,
     tool_type: ToolType,
