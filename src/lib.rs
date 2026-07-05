@@ -30,6 +30,6 @@ pub use pdf::pdf_writer::PdfExportError;
 pub use render::render_packet::RenderPacket;
 pub use search::ocr_result::OcrResult;
 pub use search::search_index::{SearchQuery, SearchResult};
-pub use storage::document_data::DocumentData;
+pub use storage::document_data::{AudioRecording, DocumentData};
 pub use stroke::stroke_style::StrokeStyle;
 pub use tool::tool_type::ToolType;

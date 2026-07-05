@@ -108,6 +108,7 @@ fn replacement_stroke(original: &Stroke, points: Vec<StrokePoint>) -> Stroke {
     );
     stroke.updated_at = original.updated_at;
     stroke.audio_time_ms = original.audio_time_ms;
+    stroke.audio_session_id = original.audio_session_id.clone();
     stroke.owner_id = original.owner_id.clone();
     stroke
 }

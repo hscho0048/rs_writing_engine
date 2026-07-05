@@ -35,6 +35,12 @@ pub struct RenderItem {
     pub bounding_box: Rect,
     pub is_preview: bool,
     pub layer: RenderLayerKind,
+    /// Audio sync metadata copied from the stroke so the frontend can
+    /// highlight and seek without a second engine round-trip.
+    #[serde(default)]
+    pub audio_time_ms: Option<u64>,
+    #[serde(default)]
+    pub audio_session_id: Option<String>,
 }
 
 impl RenderItem {
@@ -72,6 +78,8 @@ impl RenderItem {
             bounding_box: stroke.bounding_box,
             is_preview,
             layer: RenderLayerKind::from_tool(&stroke.tool_type, is_preview),
+            audio_time_ms: stroke.audio_time_ms,
+            audio_session_id: stroke.audio_session_id.clone(),
         }
     }
 }

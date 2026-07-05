@@ -13,6 +13,8 @@ pub struct StrokeBuilder {
     style: StrokeStyle,
     points: Vec<StrokePoint>,
     created_at: u64,
+    audio_session_id: Option<String>,
+    audio_time_ms: Option<u64>,
 }
 
 impl StrokeBuilder {
@@ -29,7 +31,27 @@ impl StrokeBuilder {
             style,
             points: Vec::new(),
             created_at,
+            audio_session_id: None,
+            audio_time_ms: None,
         }
+    }
+
+    /// Attach the active audio recording session (if any) so the preview and
+    /// committed stroke both carry the same sync metadata.
+    pub fn with_audio_metadata(
+        mut self,
+        session_id: Option<String>,
+        time_ms: Option<u64>,
+    ) -> Self {
+        self.audio_session_id = session_id;
+        self.audio_time_ms = time_ms;
+        self
+    }
+
+    fn apply_audio_metadata(&self, mut stroke: Stroke) -> Stroke {
+        stroke.audio_session_id = self.audio_session_id.clone();
+        stroke.audio_time_ms = self.audio_time_ms;
+        stroke
     }
 
     pub fn add_point(&mut self, point: StrokePoint) {
@@ -54,19 +76,7 @@ impl StrokeBuilder {
 
     pub fn build_preview(&self) -> Stroke {
         let points = self.smoothed_points();
-        Stroke::new(
-            self.stroke_id.clone(),
-            self.page_id.clone(),
-            self.tool_type.clone(),
-            self.style.clone(),
-            points,
-            self.created_at,
-        )
-    }
-
-    pub fn build_line_preview(&self) -> Option<Stroke> {
-        let points = self.line_points()?;
-        Some(Stroke::new(
+        self.apply_audio_metadata(Stroke::new(
             self.stroke_id.clone(),
             self.page_id.clone(),
             self.tool_type.clone(),
@@ -74,6 +84,18 @@ impl StrokeBuilder {
             points,
             self.created_at,
         ))
+    }
+
+    pub fn build_line_preview(&self) -> Option<Stroke> {
+        let points = self.line_points()?;
+        Some(self.apply_audio_metadata(Stroke::new(
+            self.stroke_id.clone(),
+            self.page_id.clone(),
+            self.tool_type.clone(),
+            self.style.clone(),
+            points,
+            self.created_at,
+        )))
     }
 
     pub fn finish(self) -> Option<Stroke> {
@@ -82,26 +104,28 @@ impl StrokeBuilder {
         }
 
         let points = self.smoothed_points();
-        Some(Stroke::new(
-            self.stroke_id,
-            self.page_id,
-            self.tool_type,
-            self.style,
+        let stroke = Stroke::new(
+            self.stroke_id.clone(),
+            self.page_id.clone(),
+            self.tool_type.clone(),
+            self.style.clone(),
             points,
             self.created_at,
-        ))
+        );
+        Some(self.apply_audio_metadata(stroke))
     }
 
     pub fn finish_line(self) -> Option<Stroke> {
         let points = self.line_points()?;
-        Some(Stroke::new(
-            self.stroke_id,
-            self.page_id,
-            self.tool_type,
-            self.style,
+        let stroke = Stroke::new(
+            self.stroke_id.clone(),
+            self.page_id.clone(),
+            self.tool_type.clone(),
+            self.style.clone(),
             points,
             self.created_at,
-        ))
+        );
+        Some(self.apply_audio_metadata(stroke))
     }
 
     fn line_points(&self) -> Option<Vec<StrokePoint>> {

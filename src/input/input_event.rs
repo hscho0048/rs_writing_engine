@@ -84,6 +84,13 @@ pub struct InputEvent {
     #[serde(default)]
     pub temporary_tool_width: Option<f32>,
     pub is_primary: bool,
+    /// Offset into the active audio recording (ms since recording start) when
+    /// this event happened. Only set while the frontend is recording audio.
+    #[serde(default)]
+    pub audio_time_ms: Option<u64>,
+    /// Id of the audio recording session active when this event happened.
+    #[serde(default)]
+    pub audio_session_id: Option<String>,
     /// Native platform pointer id (e.g. the Win32 pointer id) attached by the
     /// platform shell for stylus haptics. Distinct from `pointer_id`, which is
     /// the frontend/browser pointer id. Never serialized: it is transient
@@ -133,6 +140,8 @@ impl InputEvent {
             temporary_tool_type: None,
             temporary_tool_width: None,
             is_primary: true,
+            audio_time_ms: None,
+            audio_session_id: None,
             native_pointer_id: None,
         }
     }

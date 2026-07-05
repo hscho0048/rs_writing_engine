@@ -444,7 +444,8 @@ impl WritingEngine {
                     self.current_tool.clone(),
                     self.current_style.clone(),
                     event.timestamp,
-                );
+                )
+                .with_audio_metadata(event.audio_session_id.clone(), event.audio_time_ms);
                 builder.add_point(stroke_point);
                 let preview = builder.build_preview();
                 self.active_stroke_builder = Some(builder);
@@ -634,7 +635,8 @@ impl WritingEngine {
                     ToolType::Shape,
                     self.current_style.clone(),
                     event.timestamp,
-                );
+                )
+                .with_audio_metadata(event.audio_session_id.clone(), event.audio_time_ms);
                 builder.add_point(stroke_point);
                 let Some(preview) = builder.build_line_preview() else {
                     return self.empty_event_packet(&event);
@@ -682,6 +684,7 @@ impl WritingEngine {
             self.current_style.clone(),
             event.timestamp,
         )
+        .with_audio_metadata(event.audio_session_id.clone(), event.audio_time_ms)
         .tap_point(stroke_point)
         .finish()
         .expect("text anchor builder contains one point");

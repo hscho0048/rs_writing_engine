@@ -2,6 +2,25 @@ use serde::{Deserialize, Serialize};
 
 use super::page_data::PageData;
 
+/// Metadata for one locally stored audio recording linked to this document.
+/// Audio bytes live in app storage on disk; the document JSON holds metadata
+/// only, so documents stay small.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioRecording {
+    pub recording_id: String,
+    pub document_id: String,
+    /// User-editable display name. `serde(default)` keeps recordings saved
+    /// before rename support loading (they deserialize as an empty title).
+    #[serde(default)]
+    pub title: String,
+    /// Internal storage file name; never renamed by a title change.
+    pub file_name: String,
+    pub mime_type: String,
+    pub created_at: u64,
+    pub started_at_unix_ms: u64,
+    pub duration_ms: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DocumentData {
     pub document_id: String,
@@ -17,6 +36,10 @@ pub struct DocumentData {
     pub is_favorite: bool,
     #[serde(default)]
     pub is_archived: bool,
+    /// Audio recordings linked to this document. `serde(default)` keeps
+    /// pre-audio documents loading unchanged.
+    #[serde(default)]
+    pub audio_recordings: Vec<AudioRecording>,
 }
 
 impl DocumentData {
@@ -37,7 +60,41 @@ impl DocumentData {
             folder_id: None,
             is_favorite: false,
             is_archived: false,
+            audio_recordings: Vec::new(),
         }
+    }
+
+    /// Insert or replace a recording by `recording_id`. Keeps at most one entry
+    /// per id so re-saving the same recording never duplicates it.
+    pub fn upsert_audio_recording(&mut self, recording: AudioRecording) {
+        self.audio_recordings
+            .retain(|entry| entry.recording_id != recording.recording_id);
+        self.audio_recordings.push(recording);
+    }
+
+    /// Update only the display title of a recording. Returns whether a matching
+    /// recording existed. Never touches the stored file or audio bytes.
+    pub fn rename_audio_recording(&mut self, recording_id: &str, title: impl Into<String>) -> bool {
+        if let Some(recording) = self
+            .audio_recordings
+            .iter_mut()
+            .find(|entry| entry.recording_id == recording_id)
+        {
+            recording.title = title.into();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Remove a recording's metadata, returning it so the caller can delete the
+    /// matching file. Strokes referencing it are intentionally left untouched.
+    pub fn remove_audio_recording(&mut self, recording_id: &str) -> Option<AudioRecording> {
+        let index = self
+            .audio_recordings
+            .iter()
+            .position(|entry| entry.recording_id == recording_id)?;
+        Some(self.audio_recordings.remove(index))
     }
 
     pub fn get_page(&self, page_id: &str) -> Option<&PageData> {

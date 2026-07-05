@@ -54,6 +54,10 @@ pub struct Stroke {
     pub created_at: u64,
     pub updated_at: u64,
     pub audio_time_ms: Option<u64>,
+    /// Audio recording session this stroke was written during. `serde(default)`
+    /// keeps documents saved before audio support loading unchanged.
+    #[serde(default)]
+    pub audio_session_id: Option<String>,
     pub owner_id: Option<String>,
 }
 
@@ -77,6 +81,7 @@ impl Stroke {
             created_at,
             updated_at: created_at,
             audio_time_ms: None,
+            audio_session_id: None,
             owner_id: None,
         }
     }
