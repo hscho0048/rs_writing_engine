@@ -35,6 +35,23 @@ pub fn create_native_engine(
     WritingEngine::new(document_id, title, width, height)
 }
 
+/// Run `f`, converting any panic into a JSON error string so it never unwinds
+/// across the C FFI boundary (which is undefined behavior / process abort).
+fn guard_string(f: impl FnOnce() -> *mut c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| string_to_c(error_json("internal panic")))
+}
+
+/// Panic-safe variant returning empty bytes on panic.
+fn guard_bytes(f: impl FnOnce() -> FfiBytes) -> FfiBytes {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| FfiBytes::empty())
+}
+
+/// Panic-safe variant returning a null pointer on panic.
+fn guard_ptr<T>(f: impl FnOnce() -> *mut T) -> *mut T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(ptr::null_mut())
+}
+
 /// # Safety
 ///
 /// `document_id` and `title` must be valid null-terminated UTF-8 C strings, or null to use defaults.
@@ -46,15 +63,18 @@ pub unsafe extern "C" fn writing_engine_create(
     width: f32,
     height: f32,
 ) -> *mut WritingEngine {
-    let document_id = unsafe { read_optional_c_string(document_id) }
-        .unwrap_or_else(|| "document_001".to_string());
-    let title = unsafe { read_optional_c_string(title) }.unwrap_or_else(|| "Untitled".to_string());
-    Box::into_raw(Box::new(WritingEngine::new(
-        document_id,
-        title,
-        width,
-        height,
-    )))
+    guard_ptr(|| {
+        let document_id = unsafe { read_optional_c_string(document_id) }
+            .unwrap_or_else(|| "document_001".to_string());
+        let title =
+            unsafe { read_optional_c_string(title) }.unwrap_or_else(|| "Untitled".to_string());
+        Box::into_raw(Box::new(WritingEngine::new(
+            document_id,
+            title,
+            width,
+            height,
+        )))
+    })
 }
 
 /// # Safety
@@ -65,13 +85,15 @@ pub unsafe extern "C" fn writing_engine_create(
 pub unsafe extern "C" fn writing_engine_load_document_json(
     json: *const c_char,
 ) -> *mut WritingEngine {
-    let Some(json) = (unsafe { read_optional_c_string(json) }) else {
-        return ptr::null_mut();
-    };
-    match WritingEngine::load_document_json(&json) {
-        Ok(engine) => Box::into_raw(Box::new(engine)),
-        Err(_) => ptr::null_mut(),
-    }
+    guard_ptr(|| {
+        let Some(json) = (unsafe { read_optional_c_string(json) }) else {
+            return ptr::null_mut();
+        };
+        match WritingEngine::load_document_json(&json) {
+            Ok(engine) => Box::into_raw(Box::new(engine)),
+            Err(_) => ptr::null_mut(),
+        }
+    })
 }
 
 /// # Safety
@@ -93,20 +115,22 @@ pub unsafe extern "C" fn writing_engine_handle_pointer_event_json(
     engine: *mut WritingEngine,
     input_json: *const c_char,
 ) -> *mut c_char {
-    let Some(engine) = (unsafe { engine.as_mut() }) else {
-        return string_to_c(error_json("null engine"));
-    };
-    let Some(input_json) = (unsafe { read_optional_c_string(input_json) }) else {
-        return string_to_c(error_json("null input_json"));
-    };
+    guard_string(|| {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return string_to_c(error_json("null engine"));
+        };
+        let Some(input_json) = (unsafe { read_optional_c_string(input_json) }) else {
+            return string_to_c(error_json("null input_json"));
+        };
 
-    let response = serde_json::from_str::<InputEvent>(&input_json)
-        .map_err(|error| error.to_string())
-        .and_then(|event| {
-            let packet = engine.handle_pointer_event(event);
-            serde_json::to_string(&packet).map_err(|error| error.to_string())
-        });
-    result_string_to_c(response)
+        let response = serde_json::from_str::<InputEvent>(&input_json)
+            .map_err(|error| error.to_string())
+            .and_then(|event| {
+                let packet = engine.handle_pointer_event(event);
+                serde_json::to_string(&packet).map_err(|error| error.to_string())
+            });
+        result_string_to_c(response)
+    })
 }
 
 /// # Safety
@@ -117,14 +141,16 @@ pub unsafe extern "C" fn writing_engine_handle_pointer_event_json(
 pub unsafe extern "C" fn writing_engine_save_document_json(
     engine: *const WritingEngine,
 ) -> *mut c_char {
-    let Some(engine) = (unsafe { engine.as_ref() }) else {
-        return string_to_c(error_json("null engine"));
-    };
-    result_string_to_c(
-        engine
-            .save_document_json()
-            .map_err(|error| error.to_string()),
-    )
+    guard_string(|| {
+        let Some(engine) = (unsafe { engine.as_ref() }) else {
+            return string_to_c(error_json("null engine"));
+        };
+        result_string_to_c(
+            engine
+                .save_document_json()
+                .map_err(|error| error.to_string()),
+        )
+    })
 }
 
 /// # Safety
@@ -136,20 +162,22 @@ pub unsafe extern "C" fn writing_engine_apply_ocr_result_json(
     engine: *mut WritingEngine,
     ocr_json: *const c_char,
 ) -> *mut c_char {
-    let Some(engine) = (unsafe { engine.as_mut() }) else {
-        return string_to_c(error_json("null engine"));
-    };
-    let Some(ocr_json) = (unsafe { read_optional_c_string(ocr_json) }) else {
-        return string_to_c(error_json("null ocr_json"));
-    };
+    guard_string(|| {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return string_to_c(error_json("null engine"));
+        };
+        let Some(ocr_json) = (unsafe { read_optional_c_string(ocr_json) }) else {
+            return string_to_c(error_json("null ocr_json"));
+        };
 
-    match serde_json::from_str::<OcrResult>(&ocr_json) {
-        Ok(result) => {
-            engine.apply_ocr_result(result);
-            string_to_c(r#"{"ok":true}"#.to_string())
+        match serde_json::from_str::<OcrResult>(&ocr_json) {
+            Ok(result) => {
+                engine.apply_ocr_result(result);
+                string_to_c(r#"{"ok":true}"#.to_string())
+            }
+            Err(error) => string_to_c(error_json(&error.to_string())),
         }
-        Err(error) => string_to_c(error_json(&error.to_string())),
-    }
+    })
 }
 
 /// # Safety
@@ -161,20 +189,22 @@ pub unsafe extern "C" fn writing_engine_search_json(
     engine: *const WritingEngine,
     query_json: *const c_char,
 ) -> *mut c_char {
-    let Some(engine) = (unsafe { engine.as_ref() }) else {
-        return string_to_c(error_json("null engine"));
-    };
-    let Some(query_json) = (unsafe { read_optional_c_string(query_json) }) else {
-        return string_to_c(error_json("null query_json"));
-    };
+    guard_string(|| {
+        let Some(engine) = (unsafe { engine.as_ref() }) else {
+            return string_to_c(error_json("null engine"));
+        };
+        let Some(query_json) = (unsafe { read_optional_c_string(query_json) }) else {
+            return string_to_c(error_json("null query_json"));
+        };
 
-    let response = serde_json::from_str::<SearchQuery>(&query_json)
-        .map_err(|error| error.to_string())
-        .and_then(|query| {
-            serde_json::to_string(&engine.search_handwriting_with_query(query))
-                .map_err(|error| error.to_string())
-        });
-    result_string_to_c(response)
+        let response = serde_json::from_str::<SearchQuery>(&query_json)
+            .map_err(|error| error.to_string())
+            .and_then(|query| {
+                serde_json::to_string(&engine.search_handwriting_with_query(query))
+                    .map_err(|error| error.to_string())
+            });
+        result_string_to_c(response)
+    })
 }
 
 /// # Safety
@@ -187,23 +217,25 @@ pub unsafe extern "C" fn writing_engine_export_pdf_bytes(
     engine: *const WritingEngine,
     options_json: *const c_char,
 ) -> FfiBytes {
-    let Some(engine) = (unsafe { engine.as_ref() }) else {
-        return FfiBytes::empty();
-    };
-    let options = match unsafe { read_optional_c_string(options_json) } {
-        Some(json) if !json.trim().is_empty() => {
-            match serde_json::from_str::<PdfExportOptions>(&json) {
-                Ok(options) => options,
-                Err(_) => return FfiBytes::empty(),
+    guard_bytes(|| {
+        let Some(engine) = (unsafe { engine.as_ref() }) else {
+            return FfiBytes::empty();
+        };
+        let options = match unsafe { read_optional_c_string(options_json) } {
+            Some(json) if !json.trim().is_empty() => {
+                match serde_json::from_str::<PdfExportOptions>(&json) {
+                    Ok(options) => options,
+                    Err(_) => return FfiBytes::empty(),
+                }
             }
-        }
-        _ => PdfExportOptions::default(),
-    };
+            _ => PdfExportOptions::default(),
+        };
 
-    match engine.export_pdf(options) {
-        Ok(bytes) => vec_to_ffi_bytes(bytes),
-        Err(_) => FfiBytes::empty(),
-    }
+        match engine.export_pdf(options) {
+            Ok(bytes) => vec_to_ffi_bytes(bytes),
+            Err(_) => FfiBytes::empty(),
+        }
+    })
 }
 
 /// # Safety
@@ -252,17 +284,20 @@ pub unsafe extern "C" fn writing_workspace_open_new_document(
     width: f32,
     height: f32,
 ) -> *mut c_char {
-    let Some(workspace) = (unsafe { workspace.as_mut() }) else {
-        return string_to_c(error_json("null workspace"));
-    };
-    let Some(document_id) = (unsafe { read_optional_c_string(document_id) }) else {
-        return string_to_c(error_json("null document_id"));
-    };
-    let title = unsafe { read_optional_c_string(title) }.unwrap_or_else(|| "Untitled".to_string());
-    match workspace.open_new_document(document_id, title, width, height) {
-        Ok(()) => string_to_c(r#"{"ok":true}"#.to_string()),
-        Err(error) => string_to_c(error_json(&error.to_string())),
-    }
+    guard_string(|| {
+        let Some(workspace) = (unsafe { workspace.as_mut() }) else {
+            return string_to_c(error_json("null workspace"));
+        };
+        let Some(document_id) = (unsafe { read_optional_c_string(document_id) }) else {
+            return string_to_c(error_json("null document_id"));
+        };
+        let title =
+            unsafe { read_optional_c_string(title) }.unwrap_or_else(|| "Untitled".to_string());
+        match workspace.open_new_document(document_id, title, width, height) {
+            Ok(()) => string_to_c(r#"{"ok":true}"#.to_string()),
+            Err(error) => string_to_c(error_json(&error.to_string())),
+        }
+    })
 }
 
 /// # Safety
@@ -273,21 +308,23 @@ pub unsafe extern "C" fn writing_workspace_handle_pointer_event_json(
     workspace: *mut WorkspaceEngine,
     input_json: *const c_char,
 ) -> *mut c_char {
-    let Some(workspace) = (unsafe { workspace.as_mut() }) else {
-        return string_to_c(error_json("null workspace"));
-    };
-    let Some(input_json) = (unsafe { read_optional_c_string(input_json) }) else {
-        return string_to_c(error_json("null input_json"));
-    };
-    let response = serde_json::from_str::<InputEvent>(&input_json)
-        .map_err(|error| error.to_string())
-        .and_then(|event| {
-            workspace
-                .handle_pointer_event(event)
-                .map_err(|error| error.to_string())
-        })
-        .and_then(|packet| serde_json::to_string(&packet).map_err(|error| error.to_string()));
-    result_string_to_c(response)
+    guard_string(|| {
+        let Some(workspace) = (unsafe { workspace.as_mut() }) else {
+            return string_to_c(error_json("null workspace"));
+        };
+        let Some(input_json) = (unsafe { read_optional_c_string(input_json) }) else {
+            return string_to_c(error_json("null input_json"));
+        };
+        let response = serde_json::from_str::<InputEvent>(&input_json)
+            .map_err(|error| error.to_string())
+            .and_then(|event| {
+                workspace
+                    .handle_pointer_event(event)
+                    .map_err(|error| error.to_string())
+            })
+            .and_then(|packet| serde_json::to_string(&packet).map_err(|error| error.to_string()));
+        result_string_to_c(response)
+    })
 }
 
 /// # Safety
@@ -298,21 +335,23 @@ pub unsafe extern "C" fn writing_workspace_render_pages_json(
     workspace: *mut WorkspaceEngine,
     requests_json: *const c_char,
 ) -> *mut c_char {
-    let Some(workspace) = (unsafe { workspace.as_mut() }) else {
-        return string_to_c(error_json("null workspace"));
-    };
-    let Some(requests_json) = (unsafe { read_optional_c_string(requests_json) }) else {
-        return string_to_c(error_json("null requests_json"));
-    };
-    let response = serde_json::from_str::<Vec<PageViewRequest>>(&requests_json)
-        .map_err(|error| error.to_string())
-        .and_then(|requests| {
-            workspace
-                .render_pages(&requests)
-                .map_err(|error| error.to_string())
-        })
-        .and_then(|results| serde_json::to_string(&results).map_err(|error| error.to_string()));
-    result_string_to_c(response)
+    guard_string(|| {
+        let Some(workspace) = (unsafe { workspace.as_mut() }) else {
+            return string_to_c(error_json("null workspace"));
+        };
+        let Some(requests_json) = (unsafe { read_optional_c_string(requests_json) }) else {
+            return string_to_c(error_json("null requests_json"));
+        };
+        let response = serde_json::from_str::<Vec<PageViewRequest>>(&requests_json)
+            .map_err(|error| error.to_string())
+            .and_then(|requests| {
+                workspace
+                    .render_pages(&requests)
+                    .map_err(|error| error.to_string())
+            })
+            .and_then(|results| serde_json::to_string(&results).map_err(|error| error.to_string()));
+        result_string_to_c(response)
+    })
 }
 
 /// # Safety
@@ -323,19 +362,21 @@ pub unsafe extern "C" fn writing_workspace_search_all_json(
     workspace: *const WorkspaceEngine,
     query_json: *const c_char,
 ) -> *mut c_char {
-    let Some(workspace) = (unsafe { workspace.as_ref() }) else {
-        return string_to_c(error_json("null workspace"));
-    };
-    let Some(query_json) = (unsafe { read_optional_c_string(query_json) }) else {
-        return string_to_c(error_json("null query_json"));
-    };
-    let response = serde_json::from_str::<SearchQuery>(&query_json)
-        .map_err(|error| error.to_string())
-        .and_then(|query| {
-            serde_json::to_string(&workspace.search_all_documents(query))
-                .map_err(|error| error.to_string())
-        });
-    result_string_to_c(response)
+    guard_string(|| {
+        let Some(workspace) = (unsafe { workspace.as_ref() }) else {
+            return string_to_c(error_json("null workspace"));
+        };
+        let Some(query_json) = (unsafe { read_optional_c_string(query_json) }) else {
+            return string_to_c(error_json("null query_json"));
+        };
+        let response = serde_json::from_str::<SearchQuery>(&query_json)
+            .map_err(|error| error.to_string())
+            .and_then(|query| {
+                serde_json::to_string(&workspace.search_all_documents(query))
+                    .map_err(|error| error.to_string())
+            });
+        result_string_to_c(response)
+    })
 }
 
 unsafe fn read_optional_c_string(value: *const c_char) -> Option<String> {
@@ -358,15 +399,12 @@ fn result_string_to_c(result: Result<String, String>) -> *mut c_char {
 fn string_to_c(value: String) -> *mut c_char {
     let sanitized = value.replace('\0', "\\u0000");
     CString::new(sanitized)
-        .unwrap_or_else(|_| {
-            CString::new(r#"{"error":"invalid c string"}"#).expect("literal has no null")
-        })
+        .expect("sanitized string has no null bytes")
         .into_raw()
 }
 
 fn error_json(message: &str) -> String {
-    let escaped =
-        serde_json::to_string(message).unwrap_or_else(|_| "\"unknown error\"".to_string());
+    let escaped = serde_json::to_string(message).expect("serializing a string cannot fail");
     format!("{{\"error\":{escaped}}}")
 }
 

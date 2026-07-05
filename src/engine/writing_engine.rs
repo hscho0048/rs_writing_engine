@@ -151,6 +151,22 @@ impl WritingEngine {
         deleted
     }
 
+    /// Mirror of `soft_delete_page`: flips the flag back without moving the
+    /// page, so its position among ALL pages — and therefore the physical PDF
+    /// page mapping — is preserved. Returns false for unknown ids and for
+    /// pages that are not deleted, which makes repeated restores safe.
+    pub fn restore_page(&mut self, page_id: &str) -> bool {
+        self.current_document
+            .pages
+            .iter_mut()
+            .find(|page| page.page_id == page_id && page.is_deleted)
+            .map(|page| {
+                page.is_deleted = false;
+                true
+            })
+            .unwrap_or(false)
+    }
+
     pub fn render_current_page(&mut self) -> RenderPacket {
         let Some(page) = self.current_document.get_page(&self.current_page_id) else {
             return self.empty_current_page_packet();
@@ -161,9 +177,31 @@ impl WritingEngine {
         RenderPacket::full_page(page_id, &strokes, revision)
     }
 
+    /// Renders an arbitrary page WITHOUT changing the current page. Use this for
+    /// read-only rendering so displaying a page can't silently move navigation
+    /// state (unlike `set_current_page`).
+    pub fn render_page(&mut self, page_id: &str) -> RenderPacket {
+        let Some(page) = self.current_document.get_page(page_id) else {
+            // Stamp the empty packet with the REQUESTED page id, not the current
+            // page. Rendering is decoupled from selection, so a miss must not leak
+            // the current page's identity into another page's render slot.
+            return self.empty_packet(page_id.to_string());
+        };
+        let strokes = page.strokes.clone();
+        let revision = self.bump_revision();
+        RenderPacket::full_page(page_id.to_string(), &strokes, revision)
+    }
+
     pub fn set_tool(&mut self, tool_type: ToolType) {
         self.current_style = Self::default_style_for_tool(&tool_type);
         self.current_tool = tool_type;
+    }
+
+    /// The currently active tool. Used by platform shells that generate
+    /// input natively (e.g. the Windows pen overlay) and need the active
+    /// tool for platform-neutral haptic waveform selection.
+    pub fn current_tool(&self) -> &ToolType {
+        &self.current_tool
     }
 
     fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
@@ -549,6 +587,17 @@ impl WritingEngine {
         let Some(page_mut) = self.current_document.get_page_mut(&event.page_id) else {
             return self.empty_event_packet(&event);
         };
+        // Record each stroke's current index before removal so undo can restore z-order.
+        let indices: Vec<usize> = deleted_ids
+            .iter()
+            .map(|id| {
+                page_mut
+                    .strokes
+                    .iter()
+                    .position(|stroke| &stroke.stroke_id == id)
+                    .unwrap_or(usize::MAX)
+            })
+            .collect();
         page_mut.remove_strokes_by_ids(&deleted_ids);
         for stroke_id in &deleted_ids {
             self.render_cache.remove(stroke_id);
@@ -557,6 +606,7 @@ impl WritingEngine {
         let command = Command::DeleteStroke {
             page_id: event.page_id.clone(),
             strokes: hit_strokes,
+            indices,
         };
         self.undo_redo_manager.record(command.clone());
         self.operation_log.push(command, event.timestamp);
@@ -840,11 +890,32 @@ impl WritingEngine {
                     self.bump_revision(),
                 )
             }
-            Command::DeleteStroke { page_id, strokes }
-            | Command::ClearPage { page_id, strokes } => {
+            Command::DeleteStroke {
+                page_id,
+                strokes,
+                indices,
+            }
+            | Command::ClearPage {
+                page_id,
+                strokes,
+                indices,
+            } => {
                 if let Some(page) = self.current_document.get_page_mut(page_id) {
-                    for stroke in strokes.clone() {
-                        page.add_stroke(stroke);
+                    // Restore each stroke at its original index (ascending) so the
+                    // z-order matches the pre-delete state instead of jumping to the top.
+                    let mut restorable: Vec<(usize, Stroke)> = strokes
+                        .iter()
+                        .enumerate()
+                        .map(|(i, stroke)| {
+                            (
+                                indices.get(i).copied().unwrap_or(usize::MAX),
+                                stroke.clone(),
+                            )
+                        })
+                        .collect();
+                    restorable.sort_by_key(|(index, _)| *index);
+                    for (index, stroke) in restorable {
+                        page.insert_stroke_at(index, stroke);
                     }
                 }
                 for stroke in strokes {
@@ -868,8 +939,17 @@ impl WritingEngine {
                     .collect();
                 dirty_rects.push(original.bounding_box);
                 if let Some(page) = self.current_document.get_page_mut(page_id) {
+                    // Restore the original at the position the replacements occupied,
+                    // preserving z-order (forward replace_stroke inserts there too).
+                    let insert_at = page
+                        .strokes
+                        .iter()
+                        .position(|stroke| replacement_ids.contains(&stroke.stroke_id));
                     page.remove_strokes_by_ids(&replacement_ids);
-                    page.add_stroke(original.clone());
+                    match insert_at {
+                        Some(index) => page.insert_stroke_at(index, original.clone()),
+                        None => page.add_stroke(original.clone()),
+                    }
                 }
                 for id in &replacement_ids {
                     self.render_cache.remove(id);
@@ -929,8 +1009,12 @@ impl WritingEngine {
                     .upsert(RenderItem::from_stroke(stroke, false));
                 RenderPacket::from_stroke(stroke, false, self.bump_revision())
             }
-            Command::DeleteStroke { page_id, strokes }
-            | Command::ClearPage { page_id, strokes } => {
+            Command::DeleteStroke {
+                page_id, strokes, ..
+            }
+            | Command::ClearPage {
+                page_id, strokes, ..
+            } => {
                 let ids: Vec<String> = strokes
                     .iter()
                     .map(|stroke| stroke.stroke_id.clone())
@@ -1112,12 +1196,14 @@ fn search_index_from_document_pdf_text(document: &DocumentData) -> SearchIndex {
 
 fn sample_eraser_path(start: Point, end: Point, radius: f32) -> Vec<Point> {
     let distance = start.distance_to(end);
-    if distance <= f32::EPSILON {
+    if !distance.is_finite() || distance <= f32::EPSILON {
         return vec![end];
     }
 
     let step = (radius * 0.6).max(2.0);
-    let steps = (distance / step).ceil().max(1.0) as usize;
+    // Clamp the sample count so degenerate/garbage coordinates (huge distance or
+    // tiny scale) can't drive an unbounded allocation.
+    let steps = ((distance / step).ceil().max(1.0) as usize).min(4096);
     (1..=steps)
         .map(|index| {
             let t = index as f32 / steps as f32;

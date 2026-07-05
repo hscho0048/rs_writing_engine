@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::haptics::NativePointerId;
 use crate::tool::tool_type::ToolType;
 use crate::transform::viewport::Viewport;
 
@@ -83,6 +84,12 @@ pub struct InputEvent {
     #[serde(default)]
     pub temporary_tool_width: Option<f32>,
     pub is_primary: bool,
+    /// Native platform pointer id (e.g. the Win32 pointer id) attached by the
+    /// platform shell for stylus haptics. Distinct from `pointer_id`, which is
+    /// the frontend/browser pointer id. Never serialized: it is transient
+    /// per-event metadata and must not leak into documents or history.
+    #[serde(skip)]
+    pub native_pointer_id: Option<NativePointerId>,
 }
 
 impl InputEvent {
@@ -126,6 +133,7 @@ impl InputEvent {
             temporary_tool_type: None,
             temporary_tool_width: None,
             is_primary: true,
+            native_pointer_id: None,
         }
     }
 

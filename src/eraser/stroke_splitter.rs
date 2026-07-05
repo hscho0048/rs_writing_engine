@@ -1,6 +1,7 @@
 use crate::geometry::Point;
 use crate::stroke::stroke::next_stroke_id;
 use crate::stroke::stroke::Stroke;
+use crate::stroke::stroke_metrics::polyline_length;
 use crate::stroke::stroke_point::StrokePoint;
 
 use super::hit_test::point_hits_eraser;
@@ -89,19 +90,11 @@ pub fn split_stroke_at_eraser_contacts(
     )
 }
 
-fn keeps_visible_segment(points: &[StrokePoint], stroke_width: f32, eraser_radius: f32) -> bool {
-    points.len() >= 2 && polyline_length(points) >= stroke_width.max(eraser_radius * 0.25).max(1.5)
-}
-
-fn polyline_length(points: &[StrokePoint]) -> f32 {
-    points
-        .windows(2)
-        .map(|pair| {
-            let dx = pair[1].x - pair[0].x;
-            let dy = pair[1].y - pair[0].y;
-            (dx * dx + dy * dy).sqrt()
-        })
-        .sum()
+fn keeps_visible_segment(points: &[StrokePoint], _stroke_width: f32, _eraser_radius: f32) -> bool {
+    // Keep any real (non-degenerate) leftover segment. The previous length
+    // threshold discarded legitimate short un-erased pieces, permanently deleting
+    // ink the user never touched. Only drop truly degenerate, zero-length runs.
+    points.len() >= 2 && polyline_length(points) > 0.01
 }
 
 fn replacement_stroke(original: &Stroke, points: Vec<StrokePoint>) -> Stroke {

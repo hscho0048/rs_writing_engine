@@ -12,6 +12,10 @@ pub struct PageData {
     pub rotation: f32,
     pub template_id: Option<String>,
     pub background: Option<String>,
+    // Opaque template customization (background color, stroke width, center
+    // guide line). serde default keeps pre-existing pages loading unchanged.
+    #[serde(default)]
+    pub template_options: Option<serde_json::Value>,
     #[serde(default)]
     pub pdf_text: Option<String>,
     pub strokes: Vec<Stroke>,
@@ -29,6 +33,7 @@ impl PageData {
             rotation: 0.0,
             template_id: None,
             background: None,
+            template_options: None,
             pdf_text: None,
             strokes: Vec::new(),
             annotations: Vec::new(),
@@ -39,6 +44,13 @@ impl PageData {
 
     pub fn add_stroke(&mut self, stroke: Stroke) {
         self.strokes.push(stroke);
+    }
+
+    /// Inserts a stroke at `index`, clamped to the current length. Used by undo to
+    /// restore a removed stroke at its original z-order position instead of the top.
+    pub fn insert_stroke_at(&mut self, index: usize, stroke: Stroke) {
+        let index = index.min(self.strokes.len());
+        self.strokes.insert(index, stroke);
     }
 
     pub fn remove_stroke(&mut self, stroke_id: &str) -> Option<Stroke> {

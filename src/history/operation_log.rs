@@ -6,6 +6,20 @@ use super::command::Command;
 
 static OPERATION_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+/// Upper bound on retained operations.
+///
+/// Dropping the oldest entries is safe because nothing ever reads them back:
+/// - `OperationLog` lives only on `WritingEngine`, which is `Debug`-only (NOT
+///   `Serialize`), so it is never part of persisted `DocumentData` or any save
+///   payload — `save_document_json` serializes the document, not the log.
+/// - No FFI/Tauri/wasm/flutter export reads `operations`, and the `sync` module
+///   does not touch this log; undo/redo uses a separate `UndoRedoManager` stack.
+/// - The log is append-only (`push` is the only mutator) and is never replayed.
+///
+/// So bounding it only caps memory for long-lived documents. Covered by the drain
+/// tests in `tests/engine_smoke.rs`.
+const MAX_OPERATIONS: usize = 2000;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Operation {
     pub operation_id: String,
@@ -28,5 +42,9 @@ impl OperationLog {
             timestamp,
             command,
         });
+        if self.operations.len() > MAX_OPERATIONS {
+            let overflow = self.operations.len() - MAX_OPERATIONS;
+            self.operations.drain(0..overflow);
+        }
     }
 }

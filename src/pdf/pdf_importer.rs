@@ -109,7 +109,10 @@ fn detect_media_box(pdf_bytes: &[u8]) -> Option<(f32, f32)> {
     }
 }
 
-fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+/// Shared byte-substring search for the PDF parsers. Returns the absolute index
+/// of `needle` in `haystack` at or after `from`, guarding against empty needles
+/// (which would otherwise panic via `windows(0)`).
+pub(crate) fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() || from >= haystack.len() {
         return None;
     }

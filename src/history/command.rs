@@ -15,6 +15,9 @@ pub enum Command {
     DeleteStroke {
         page_id: String,
         strokes: Vec<Stroke>,
+        /// Original index of each stroke in `strokes`, so undo can restore z-order.
+        #[serde(default)]
+        indices: Vec<usize>,
     },
     ReplaceStroke {
         page_id: String,
@@ -24,6 +27,9 @@ pub enum Command {
     ClearPage {
         page_id: String,
         strokes: Vec<Stroke>,
+        /// Original index of each stroke in `strokes`, so undo can restore z-order.
+        #[serde(default)]
+        indices: Vec<usize>,
     },
     UpdateStroke {
         page_id: String,

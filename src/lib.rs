@@ -2,6 +2,7 @@ pub mod engine;
 pub mod eraser;
 pub mod ffi;
 pub mod geometry;
+pub mod haptics;
 pub mod history;
 pub mod input;
 pub mod legal;

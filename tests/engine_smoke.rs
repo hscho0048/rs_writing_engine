@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
 use writing_engine::geometry::Rect;
+use writing_engine::history::command::Command;
+use writing_engine::history::operation_log::OperationLog;
 use writing_engine::input::pointer_state::PointerState;
 use writing_engine::input::touch_blocker::{InputDisposition, TouchBlocker};
 use writing_engine::render::render_layer::RenderLayerKind;
@@ -466,6 +468,67 @@ fn eraser_splits_stroke_and_undo_restores_original() {
     engine.undo();
 
     assert!(engine
+        .document()
+        .get_page("page_001")
+        .unwrap()
+        .strokes
+        .iter()
+        .any(|stroke| stroke.stroke_id == original_id));
+}
+
+// Parity guard for the native input overlay: it now carries the frontend's
+// eraser sub-mode through OverlayRoute into `event.eraser_mode`. If that field
+// is dropped (the old overlay bug), Stroke silently degrades to Partial. This
+// asserts the two modes produce observably different packets, so the overlay's
+// mode plumbing is meaningfully exercised at the engine boundary.
+#[test]
+fn stroke_eraser_removes_whole_stroke_without_replacement_fragments() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        700,
+        10.0,
+        100.0,
+        1,
+    ));
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerMove,
+        ToolType::Pen,
+        700,
+        160.0,
+        100.0,
+        2,
+    ));
+    let original_packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Pen,
+        700,
+        240.0,
+        100.0,
+        3,
+    ));
+    let original_id = original_packet.render_items[0].stroke_id.clone();
+
+    let mut erase = tool_event(
+        InputEventType::PointerDown,
+        ToolType::Eraser,
+        701,
+        120.0,
+        100.0,
+        4,
+    );
+    erase.eraser_mode = EraserMode::Stroke;
+    let erase_packet = engine.handle_pointer_event(erase);
+
+    // Whole stroke gone...
+    assert_eq!(erase_packet.deleted_stroke_ids, vec![original_id.clone()]);
+    // ...and, unlike Partial, no split fragments are re-added.
+    assert!(
+        erase_packet.render_items.is_empty(),
+        "stroke eraser must not emit replacement fragments"
+    );
+    assert!(!engine
         .document()
         .get_page("page_001")
         .unwrap()
@@ -1158,4 +1221,270 @@ fn workspace_searches_across_open_documents() {
     assert_eq!(results.len(), 2);
     assert!(results.iter().any(|result| result.document_id == "doc_a"));
     assert!(results.iter().any(|result| result.document_id == "doc_b"));
+}
+
+// ---------------------------------------------------------------------------
+// Render vs. selection: rendering a page must never move the current page.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn render_page_does_not_change_current_page() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    let first_page = engine.current_page_id().to_string();
+
+    // add_page deliberately selects the new page (it is an explicit user action).
+    engine.add_page("page_002", 1080.0, 1920.0);
+    assert_eq!(engine.current_page_id(), "page_002");
+
+    // Rendering the OTHER page returns that page's packet but must not re-select it.
+    let packet = engine.render_page(&first_page);
+    assert_eq!(packet.page_id, first_page);
+    assert_eq!(
+        engine.current_page_id(),
+        "page_002",
+        "render_page must not mutate the current page"
+    );
+}
+
+#[test]
+fn render_page_miss_stamps_requested_page_not_current() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    // Requesting a non-existent page must echo the requested id, not leak the
+    // current page id into the render slot.
+    let packet = engine.render_page("page_missing");
+    assert_eq!(packet.page_id, "page_missing");
+    assert_eq!(engine.current_page_id(), "page_001");
+}
+
+#[test]
+fn set_current_page_does_change_current_page() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    let first_page = engine.current_page_id().to_string();
+    engine.add_page("page_002", 1080.0, 1920.0);
+    assert_eq!(engine.current_page_id(), "page_002");
+
+    // set_current_page is the ONLY explicit selection path and must move it.
+    engine.set_current_page(&first_page);
+    assert_eq!(engine.current_page_id(), first_page);
+}
+
+#[test]
+fn workspace_render_pages_batch_does_not_change_current_page() {
+    let mut workspace = WorkspaceEngine::new();
+    workspace
+        .open_new_document("doc_a", "Document A", 1080.0, 1920.0)
+        .unwrap();
+    workspace
+        .add_page("doc_a", "page_002", 1080.0, 1920.0)
+        .unwrap();
+
+    let current_before = workspace
+        .engine("doc_a")
+        .unwrap()
+        .current_page_id()
+        .to_string();
+    assert_eq!(current_before, "page_002");
+
+    // Batch rendering (thumbnails / multi-page views) must be a pure read.
+    let results = workspace
+        .render_pages(&[
+            PageViewRequest::new("doc_a", "page_001"),
+            PageViewRequest::new("doc_a", "page_002"),
+        ])
+        .unwrap();
+    assert_eq!(results.len(), 2);
+
+    assert_eq!(
+        workspace.engine("doc_a").unwrap().current_page_id(),
+        "page_002",
+        "render_pages batch must not mutate the current page"
+    );
+}
+
+#[test]
+fn rendering_records_no_history() {
+    // Renders write to neither the undo stack nor the operation log, so passive
+    // rendering cannot accumulate entries no matter how often it runs.
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    assert!(!engine.can_undo());
+    for _ in 0..100 {
+        engine.render_current_page();
+        engine.render_page("page_001");
+    }
+    assert!(
+        !engine.can_undo(),
+        "rendering must not record any undoable operation"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// ClearPage / DeleteStroke `indices` field: backward compatibility + round-trip.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn clear_page_without_indices_deserializes_for_old_logs() {
+    // Pre-change serialized form (no `indices` key) must still load.
+    let json = r#"{"type":"clear_page","page_id":"page_001","strokes":[]}"#;
+    let command: Command = serde_json::from_str(json).unwrap();
+    match command {
+        Command::ClearPage {
+            page_id,
+            strokes,
+            indices,
+        } => {
+            assert_eq!(page_id, "page_001");
+            assert!(strokes.is_empty());
+            assert!(indices.is_empty(), "missing indices must default to empty");
+        }
+        other => panic!("expected ClearPage, got {other:?}"),
+    }
+}
+
+#[test]
+fn clear_page_with_indices_roundtrips() {
+    let command = Command::ClearPage {
+        page_id: "page_001".to_string(),
+        strokes: Vec::new(),
+        indices: vec![2, 0, 1],
+    };
+    let json = serde_json::to_string(&command).unwrap();
+    let restored: Command = serde_json::from_str(&json).unwrap();
+    assert_eq!(command, restored);
+    match restored {
+        Command::ClearPage { indices, .. } => assert_eq!(indices, vec![2, 0, 1]),
+        other => panic!("expected ClearPage, got {other:?}"),
+    }
+}
+
+#[test]
+fn delete_stroke_without_indices_deserializes_for_old_logs() {
+    let json = r#"{"type":"delete_stroke","page_id":"page_001","strokes":[]}"#;
+    let command: Command = serde_json::from_str(json).unwrap();
+    match command {
+        Command::DeleteStroke { indices, .. } => {
+            assert!(indices.is_empty(), "missing indices must default to empty");
+        }
+        other => panic!("expected DeleteStroke, got {other:?}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// operation_log drain: bounded, and never required by persistence.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn operation_log_drains_oldest_beyond_cap() {
+    // MAX_OPERATIONS is 2000; push past it and confirm the oldest are dropped
+    // while the newest are retained.
+    let mut log = OperationLog::default();
+    for index in 0..2050u64 {
+        log.push(
+            Command::AddPage {
+                page_id: format!("page_{index}"),
+            },
+            index,
+        );
+    }
+    assert_eq!(log.operations.len(), 2000, "log must stay bounded");
+
+    match &log.operations.first().unwrap().command {
+        Command::AddPage { page_id } => assert_eq!(page_id, "page_50"),
+        other => panic!("unexpected oldest command {other:?}"),
+    }
+    match &log.operations.last().unwrap().command {
+        Command::AddPage { page_id } => assert_eq!(page_id, "page_2049"),
+        other => panic!("unexpected newest command {other:?}"),
+    }
+}
+
+#[test]
+fn document_persistence_is_independent_of_operation_log() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    // Draw a stroke: this both persists content and pushes an operation_log entry.
+    engine.handle_pointer_event(event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        10.0,
+        10.0,
+        1,
+    ));
+    engine.handle_pointer_event(event(
+        InputEventType::PointerMove,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        2,
+    ));
+    engine.handle_pointer_event(event(
+        InputEventType::PointerUp,
+        PointerType::Pen,
+        30.0,
+        30.0,
+        3,
+    ));
+
+    let json = engine.save_document_json().unwrap();
+    // The saved document must not carry the operation log at all.
+    assert!(
+        !json.contains("\"operations\"") && !json.contains("operation_0"),
+        "save payload must not include the operation log"
+    );
+
+    // And it round-trips into a working document regardless of log state.
+    let restored = WritingEngine::load_document_json(&json).unwrap();
+    let restored_strokes: usize = restored
+        .document()
+        .pages
+        .iter()
+        .map(|page| page.strokes.len())
+        .sum();
+    let original_strokes: usize = engine
+        .document()
+        .pages
+        .iter()
+        .map(|page| page.strokes.len())
+        .sum();
+    assert_eq!(restored_strokes, original_strokes);
+    assert!(original_strokes > 0, "expected the drawn stroke to persist");
+}
+
+#[test]
+fn soft_delete_then_restore_preserves_physical_page_order() {
+    use writing_engine::storage::page_data::PageData;
+
+    let mut document = DocumentData::new("document_001", "Trash Test", 720.0, 960.0);
+    document.pages.push(PageData::new("page_002", 720.0, 960.0));
+    document.pages.push(PageData::new("page_003", 720.0, 960.0));
+    let mut engine = WritingEngine::from_document(document);
+
+    let position = |engine: &WritingEngine, id: &str| {
+        engine
+            .document()
+            .pages
+            .iter()
+            .position(|page| page.page_id == id)
+    };
+
+    assert!(engine.soft_delete_page("page_002"));
+    // The deleted page keeps its slot among ALL pages: this is the invariant
+    // the physical PDF page mapping (document_page_number) relies on.
+    assert_eq!(position(&engine, "page_002"), Some(1));
+    assert!(engine.document().pages[1].is_deleted);
+    assert!(engine.document().get_page("page_002").is_none());
+
+    assert!(
+        !engine.restore_page("page_999"),
+        "unknown id must be a no-op"
+    );
+    assert!(
+        !engine.restore_page("page_001"),
+        "restoring a live page must be a no-op"
+    );
+    assert!(engine.restore_page("page_002"));
+    assert!(
+        !engine.restore_page("page_002"),
+        "repeated restore must be a no-op"
+    );
+    assert_eq!(position(&engine, "page_002"), Some(1));
+    assert!(engine.document().get_page("page_002").is_some());
 }

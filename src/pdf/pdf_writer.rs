@@ -354,7 +354,10 @@ fn page_point_to_pdf(x: f32, y: f32, page_height: f32) -> (f32, f32) {
 
 fn parse_rgb(color: &str) -> Option<(f32, f32, f32)> {
     let hex = color.strip_prefix('#')?;
-    if hex.len() != 6 {
+    // `len()` is a byte count; require ASCII so the byte slices below always land
+    // on char boundaries. A multibyte char (e.g. 'é') would pass the length check
+    // and then panic on `&hex[0..2]`. `color` comes from untrusted document JSON.
+    if hex.len() != 6 || !hex.is_ascii() {
         return None;
     }
     let red = u8::from_str_radix(&hex[0..2], 16).ok()? as f32 / 255.0;

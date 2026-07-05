@@ -53,11 +53,16 @@ impl DocumentData {
     }
 
     pub fn ensure_page(&mut self, page_id: &str, width: f32, height: f32) -> &mut PageData {
-        if self.get_page(page_id).is_none() {
-            self.pages
-                .push(PageData::new(page_id.to_string(), width, height));
+        // Look at ALL pages, including soft-deleted ones. `get_page`/`get_page_mut`
+        // hide deleted pages, so checking through them would push a SECOND page with
+        // the same id, breaking the "page_id is unique" invariant. If a soft-deleted
+        // page with this id exists, revive it instead of duplicating it.
+        if let Some(index) = self.pages.iter().position(|page| page.page_id == page_id) {
+            self.pages[index].is_deleted = false;
+            return &mut self.pages[index];
         }
-        self.get_page_mut(page_id)
-            .expect("page inserted or already exists")
+        self.pages
+            .push(PageData::new(page_id.to_string(), width, height));
+        self.pages.last_mut().expect("page just pushed")
     }
 }

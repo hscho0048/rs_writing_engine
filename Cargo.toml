@@ -18,3 +18,10 @@ flate2 = { version = "1.1.9", default-features = false, features = ["rust_backen
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 wasm-bindgen = { version = "0.2", optional = true }
+
+# Release tuning for hot paths (serialization, stroke building, render packet
+# generation): cross-crate inlining via thin LTO + a single codegen unit.
+# opt-level stays at the release default (3). Reversible: delete this section.
+[profile.release]
+lto = "thin"
+codegen-units = 1

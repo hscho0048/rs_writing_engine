@@ -87,7 +87,7 @@ impl SearchIndex {
         let comparison_needle = if query.case_sensitive {
             needle.to_string()
         } else {
-            needle.to_lowercase()
+            fold_case(needle)
         };
 
         let mut results: Vec<SearchResult> = self
@@ -108,7 +108,7 @@ impl SearchIndex {
                 let comparison_text = if query.case_sensitive {
                     entry.text.clone()
                 } else {
-                    entry.text.to_lowercase()
+                    fold_case(&entry.text)
                 };
                 let ranges = find_match_ranges(&comparison_text, &comparison_needle);
                 if ranges.is_empty() {
@@ -154,6 +154,16 @@ impl SearchIndex {
             .filter(|entry| entry.page_id == page_id)
             .collect()
     }
+}
+
+/// Lowercases each char to a single representative char so the result has the
+/// SAME char count as the input. Match ranges are reported as char indices into
+/// the original text, so a length-changing `str::to_lowercase` (e.g. 'İ' -> 2
+/// chars) would misalign every highlight/snippet. This keeps a 1:1 mapping.
+fn fold_case(text: &str) -> String {
+    text.chars()
+        .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
+        .collect()
 }
 
 fn find_match_ranges(text: &str, needle: &str) -> Vec<TextMatchRange> {

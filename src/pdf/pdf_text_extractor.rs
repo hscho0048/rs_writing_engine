@@ -3,6 +3,8 @@ use std::io::Read;
 
 use flate2::read::ZlibDecoder;
 
+use super::pdf_importer::find_bytes;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PdfPageText {
     pub page_number: usize,
@@ -400,6 +402,13 @@ fn read_word(content: &[u8], cursor: &mut usize) -> String {
         }
         *cursor += 1;
     }
+    // Guarantee forward progress: callers reach here parked on a stray delimiter
+    // (e.g. ')', '{', '}') that no other arm consumes. Without advancing past it,
+    // the tokenizer loops forever on malformed content streams. Consume that one
+    // byte so the lone delimiter is returned as a (harmless) word token instead.
+    if *cursor == start && start < content.len() {
+        *cursor += 1;
+    }
     String::from_utf8_lossy(&content[start..*cursor]).to_string()
 }
 
@@ -507,14 +516,6 @@ fn is_pdf_operator(word: &str) -> bool {
 
 fn is_pdf_delimiter(byte: u8) -> bool {
     matches!(byte, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}')
-}
-
-fn find_bytes(haystack: &[u8], needle: &[u8], start: usize) -> Option<usize> {
-    haystack
-        .get(start..)?
-        .windows(needle.len())
-        .position(|window| window == needle)
-        .map(|index| start + index)
 }
 
 #[cfg(test)]

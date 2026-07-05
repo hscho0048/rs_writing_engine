@@ -245,7 +245,9 @@ impl WorkspaceEngine {
                 page_id: page_id.to_string(),
             });
         }
-        Ok(engine.set_current_page(page_id))
+        // Render without mutating the engine's current page; rendering a page for
+        // display must not change which page receives input.
+        Ok(engine.render_page(page_id))
     }
 
     pub fn render_pages(
