@@ -214,13 +214,23 @@ pub fn waveform_for_tool(tool: HapticTool, caps: &HapticsCapabilities) -> Option
 
 /// Coarse pressure buckets for intensity-capable pens: 3 levels, so feedback
 /// restarts happen on real pressure shifts, never per floating-point wiggle.
-pub fn intensity_bucket(pressure: f32) -> u8 {
-    if pressure < 0.33 {
-        0
-    } else if pressure < 0.66 {
-        1
-    } else {
-        2
+const INTENSITY_BUCKET_LOW_THRESHOLD: f32 = 0.33;
+const INTENSITY_BUCKET_HIGH_THRESHOLD: f32 = 0.66;
+const INTENSITY_BUCKET_HYSTERESIS: f32 = 0.05;
+
+pub fn intensity_bucket(pressure: f32, current: Option<u8>) -> u8 {
+    match current {
+        Some(0) if pressure <= INTENSITY_BUCKET_LOW_THRESHOLD + INTENSITY_BUCKET_HYSTERESIS => 0,
+        Some(1)
+            if pressure >= INTENSITY_BUCKET_LOW_THRESHOLD - INTENSITY_BUCKET_HYSTERESIS
+                && pressure <= INTENSITY_BUCKET_HIGH_THRESHOLD + INTENSITY_BUCKET_HYSTERESIS =>
+        {
+            1
+        }
+        Some(2) if pressure >= INTENSITY_BUCKET_HIGH_THRESHOLD - INTENSITY_BUCKET_HYSTERESIS => 2,
+        _ if pressure < INTENSITY_BUCKET_LOW_THRESHOLD => 0,
+        _ if pressure < INTENSITY_BUCKET_HIGH_THRESHOLD => 1,
+        _ => 2,
     }
 }
 

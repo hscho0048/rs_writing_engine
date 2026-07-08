@@ -59,6 +59,10 @@ pub struct Stroke {
     #[serde(default)]
     pub audio_session_id: Option<String>,
     pub owner_id: Option<String>,
+    /// Typed text content for `ToolType::Text` anchors. `serde(default)` keeps
+    /// documents saved before text support unchanged (they load as `None`).
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 impl Stroke {
@@ -83,6 +87,7 @@ impl Stroke {
             audio_time_ms: None,
             audio_session_id: None,
             owner_id: None,
+            text: None,
         }
     }
 

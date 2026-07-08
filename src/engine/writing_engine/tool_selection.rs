@@ -1,0 +1,247 @@
+impl WritingEngine {
+    pub fn set_tool(&mut self, tool_type: ToolType) {
+        self.current_style = Self::default_style_for_tool(&tool_type);
+        self.current_tool = tool_type;
+    }
+
+    /// The currently active tool. Used by platform shells that generate
+    /// input natively (e.g. the Windows pen overlay) and need the active
+    /// tool for platform-neutral haptic waveform selection.
+    pub fn current_tool(&self) -> &ToolType {
+        &self.current_tool
+    }
+
+    fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
+        match tool_type {
+            ToolType::Pen | ToolType::Ballpoint => pen_tool::default_style(),
+            ToolType::FountainPen => fountain_pen_tool::default_style(),
+            ToolType::Pencil => pencil_tool::default_style(),
+            ToolType::Marker => marker_tool::default_style(),
+            ToolType::Highlighter => highlighter_tool::default_style(),
+            ToolType::Eraser => StrokeStyle::pen("#FFFFFF", 24.0),
+            ToolType::Lasso => StrokeStyle::pen("#22685F", 2.0),
+            ToolType::Shape => StrokeStyle::pen("#1D4ED8", 4.0),
+            ToolType::Text => {
+                let options = text_tool::TextToolOptions::default();
+                StrokeStyle::pen(options.default_color, options.default_font_size)
+            }
+        }
+    }
+
+    pub fn set_style(&mut self, style: StrokeStyle) {
+        self.current_style = style;
+    }
+
+    pub fn set_gesture_mode(&mut self, enabled: bool) {
+        self.is_gesture_mode = enabled;
+    }
+
+    pub fn translate_selection(
+        &mut self,
+        page_id: &str,
+        dx: f32,
+        dy: f32,
+        timestamp: u64,
+    ) -> RenderPacket {
+        if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 0.01 && dy.abs() < 0.01) {
+            return self.selection_packet_for_page(page_id);
+        }
+
+        self.update_selected_strokes(page_id, timestamp, |stroke| {
+            translate_stroke(stroke, dx, dy);
+        })
+    }
+
+    pub fn scale_selection(
+        &mut self,
+        page_id: &str,
+        origin_x: f32,
+        origin_y: f32,
+        scale_x: f32,
+        scale_y: f32,
+        timestamp: u64,
+    ) -> RenderPacket {
+        if !origin_x.is_finite()
+            || !origin_y.is_finite()
+            || !scale_x.is_finite()
+            || !scale_y.is_finite()
+        {
+            return self.selection_packet_for_page(page_id);
+        }
+
+        let scale_x = scale_x.clamp(0.05, 20.0);
+        let scale_y = scale_y.clamp(0.05, 20.0);
+        if (scale_x - 1.0).abs() < 0.001 && (scale_y - 1.0).abs() < 0.001 {
+            return self.selection_packet_for_page(page_id);
+        }
+
+        let origin = Point::new(origin_x, origin_y);
+        self.update_selected_strokes(page_id, timestamp, |stroke| {
+            scale_stroke(stroke, origin, scale_x, scale_y);
+        })
+    }
+
+    pub fn set_selection_color(
+        &mut self,
+        page_id: &str,
+        color: String,
+        timestamp: u64,
+    ) -> RenderPacket {
+        let color = color.trim().to_string();
+        if color.is_empty() {
+            return self.selection_packet_for_page(page_id);
+        }
+
+        self.update_selected_strokes(page_id, timestamp, |stroke| {
+            stroke.style.color = color.clone();
+        })
+    }
+
+    pub fn clear_selection(&mut self, page_id: &str) -> RenderPacket {
+        if let Some(page) = self.current_document.get_page_mut(page_id) {
+            page.selected_stroke_ids.clear();
+        }
+        RenderPacket::selection(
+            page_id.to_string(),
+            Vec::new(),
+            Vec::new(),
+            self.bump_revision(),
+        )
+    }
+
+    pub fn copy_selection(&self, page_id: &str) -> Vec<Stroke> {
+        let Some(page) = self.current_document.get_page(page_id) else {
+            return Vec::new();
+        };
+        if page.selected_stroke_ids.is_empty() {
+            return Vec::new();
+        }
+        page.strokes
+            .iter()
+            .filter(|stroke| {
+                page.selected_stroke_ids
+                    .iter()
+                    .any(|selected_id| selected_id == &stroke.stroke_id)
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn delete_selection(&mut self, page_id: &str, timestamp: u64) -> RenderPacket {
+        let Some(page) = self.current_document.get_page_mut(page_id) else {
+            return self.empty_packet(page_id.to_string());
+        };
+        let selected_stroke_ids = page.selected_stroke_ids.clone();
+        if selected_stroke_ids.is_empty() {
+            return self.selection_packet_for_page(page_id);
+        }
+
+        let mut deleted = Vec::new();
+        let mut indices = Vec::new();
+        for selected_id in &selected_stroke_ids {
+            if let Some(index) = page
+                .strokes
+                .iter()
+                .position(|stroke| &stroke.stroke_id == selected_id)
+            {
+                indices.push(index);
+                deleted.push(page.strokes[index].clone());
+            }
+        }
+
+        if deleted.is_empty() {
+            page.selected_stroke_ids.clear();
+            return RenderPacket::selection(
+                page_id.to_string(),
+                Vec::new(),
+                Vec::new(),
+                self.bump_revision(),
+            );
+        }
+
+        let deleted_ids: Vec<String> = deleted
+            .iter()
+            .map(|stroke| stroke.stroke_id.clone())
+            .collect();
+        let dirty_rects: Vec<Rect> = deleted.iter().map(|stroke| stroke.bounding_box).collect();
+        page.remove_strokes_by_ids(&deleted_ids);
+        page.selected_stroke_ids.clear();
+        for stroke_id in &deleted_ids {
+            self.render_cache.remove(stroke_id);
+        }
+
+        let command = Command::DeleteStroke {
+            page_id: page_id.to_string(),
+            strokes: deleted,
+            indices,
+        };
+        self.undo_redo_manager.record(command.clone());
+        self.operation_log.push(command, timestamp);
+
+        RenderPacket::deletion(
+            page_id.to_string(),
+            deleted_ids,
+            dirty_rects,
+            self.bump_revision(),
+        )
+    }
+
+    pub fn paste_strokes(
+        &mut self,
+        page_id: &str,
+        strokes: &[Stroke],
+        dx: f32,
+        dy: f32,
+        timestamp: u64,
+    ) -> RenderPacket {
+        if strokes.is_empty() || !dx.is_finite() || !dy.is_finite() {
+            return self.selection_packet_for_page(page_id);
+        }
+        let Some(page) = self.current_document.get_page_mut(page_id) else {
+            return self.empty_packet(page_id.to_string());
+        };
+
+        let mut pasted = Vec::with_capacity(strokes.len());
+        for source in strokes {
+            let mut stroke = source.clone();
+            stroke.stroke_id = next_stroke_id();
+            stroke.page_id = page_id.to_string();
+            stroke.created_at = timestamp;
+            stroke.updated_at = timestamp;
+            translate_stroke(&mut stroke, dx, dy);
+            pasted.push(stroke);
+        }
+
+        let selected_stroke_ids: Vec<String> = pasted
+            .iter()
+            .map(|stroke| stroke.stroke_id.clone())
+            .collect();
+        for stroke in &pasted {
+            page.add_stroke(stroke.clone());
+            self.render_cache
+                .upsert(RenderItem::from_stroke(stroke, false));
+        }
+        page.selected_stroke_ids = selected_stroke_ids.clone();
+
+        let mut commands: Vec<Command> = pasted
+            .iter()
+            .cloned()
+            .map(|stroke| Command::AddStroke {
+                page_id: page_id.to_string(),
+                stroke,
+            })
+            .collect();
+        let command = if commands.len() == 1 {
+            commands.remove(0)
+        } else {
+            Command::Batch { commands }
+        };
+        self.undo_redo_manager.record(command.clone());
+        self.operation_log.push(command, timestamp);
+
+        let mut packet =
+            RenderPacket::from_strokes(page_id.to_string(), &pasted, false, self.bump_revision());
+        packet.selected_stroke_ids = selected_stroke_ids;
+        packet
+    }
+}

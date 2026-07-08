@@ -41,6 +41,9 @@ pub struct RenderItem {
     pub audio_time_ms: Option<u64>,
     #[serde(default)]
     pub audio_session_id: Option<String>,
+    /// Typed text content for text-layer items (mirrors `Stroke.text`).
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 impl RenderItem {
@@ -80,6 +83,7 @@ impl RenderItem {
             layer: RenderLayerKind::from_tool(&stroke.tool_type, is_preview),
             audio_time_ms: stroke.audio_time_ms,
             audio_session_id: stroke.audio_session_id.clone(),
+            text: stroke.text.clone(),
         }
     }
 }

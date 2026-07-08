@@ -38,11 +38,7 @@ impl StrokeBuilder {
 
     /// Attach the active audio recording session (if any) so the preview and
     /// committed stroke both carry the same sync metadata.
-    pub fn with_audio_metadata(
-        mut self,
-        session_id: Option<String>,
-        time_ms: Option<u64>,
-    ) -> Self {
+    pub fn with_audio_metadata(mut self, session_id: Option<String>, time_ms: Option<u64>) -> Self {
         self.audio_session_id = session_id;
         self.audio_time_ms = time_ms;
         self
