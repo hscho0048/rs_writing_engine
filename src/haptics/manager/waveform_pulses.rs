@@ -1,3 +1,9 @@
+use super::backend_result::haptics_error_result;
+use super::HapticManager;
+use crate::haptics::types::{
+    HapticEvent, HapticWaveform, HapticsBackend, HapticsCapabilities, NativePointerId,
+};
+
 impl<B: HapticsBackend> HapticManager<B> {
     /// Short pulse for a UI action, played on the pen currently in range (if
     /// any). Quiet no-op without a native pointer id or on unsupported pens.
@@ -12,6 +18,15 @@ impl<B: HapticsBackend> HapticManager<B> {
             self.last_backend_result = Some("no_native_pointer");
             return;
         };
+        // Routine pulses must not chop active continuous inking feedback
+        // (SimpleHaptics plays one feedback at a time). Only serious
+        // attention/failure events may interrupt. Mirrors the EraseCommit
+        // guard in cue_routing so diagnostics read the same on both paths.
+        if self.active_feedback.contains_key(&pointer) && !event.may_interrupt_continuous() {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("continuous_active");
+            return;
+        }
         let caps = self.capabilities(pointer);
         if !caps.supported {
             self.last_backend_attempted = true;
@@ -39,7 +54,7 @@ impl<B: HapticsBackend> HapticManager<B> {
         });
     }
 
-    fn capabilities(&mut self, pointer: NativePointerId) -> HapticsCapabilities {
+    pub(super) fn capabilities(&mut self, pointer: NativePointerId) -> HapticsCapabilities {
         if let Some(caps) = self.capability_cache.get(&pointer) {
             return caps.clone();
         }

@@ -30,6 +30,9 @@ pub struct RenderItem {
     pub opacity: f32,
     pub blend_mode: BlendMode,
     pub points: Vec<Point>,
+    /// Preview packets may carry only the changed tail of a stroke.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points_start: Option<usize>,
     #[serde(default)]
     pub render_points: Vec<RenderPoint>,
     pub bounding_box: Rect,
@@ -48,6 +51,19 @@ pub struct RenderItem {
 
 impl RenderItem {
     pub fn from_stroke(stroke: &Stroke, is_preview: bool) -> Self {
+        Self::from_stroke_points(stroke, &stroke.points, None, is_preview)
+    }
+
+    pub fn from_stroke_segment(stroke: &Stroke, start_index: usize, is_preview: bool) -> Self {
+        Self::from_stroke_points(stroke, &stroke.points, Some(start_index), is_preview)
+    }
+
+    fn from_stroke_points(
+        stroke: &Stroke,
+        points: &[crate::stroke::stroke_point::StrokePoint],
+        points_start: Option<usize>,
+        is_preview: bool,
+    ) -> Self {
         Self {
             stroke_id: stroke.stroke_id.clone(),
             tool_type: stroke.tool_type.clone(),
@@ -55,13 +71,12 @@ impl RenderItem {
             width: stroke.style.width,
             opacity: stroke.style.opacity,
             blend_mode: stroke.style.blend_mode.clone(),
-            points: stroke
-                .points
+            points: points
                 .iter()
                 .map(|point| Point::new(point.x, point.y))
                 .collect(),
-            render_points: stroke
-                .points
+            points_start,
+            render_points: points
                 .iter()
                 .map(|point| RenderPoint {
                     x: point.x,

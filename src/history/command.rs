@@ -4,6 +4,9 @@ use crate::stroke::stroke::Stroke;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// The owned Stroke fields are part of the public command-construction API and
+// persisted JSON contract. Boxing them only to shrink this enum would break Rust callers.
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     Batch {
         commands: Vec<Command>,

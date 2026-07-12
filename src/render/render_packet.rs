@@ -43,6 +43,27 @@ impl RenderPacket {
         }
     }
 
+    pub fn from_stroke_segment(
+        stroke: &Stroke,
+        start_index: usize,
+        is_preview: bool,
+        revision: u64,
+    ) -> Self {
+        Self {
+            page_id: stroke.page_id.clone(),
+            render_items: vec![RenderItem::from_stroke_segment(
+                stroke,
+                start_index,
+                is_preview,
+            )],
+            dirty_regions: vec![DirtyRegion::new(stroke.bounding_box)],
+            deleted_stroke_ids: Vec::new(),
+            selected_stroke_ids: Vec::new(),
+            full_redraw: false,
+            revision,
+        }
+    }
+
     pub fn from_strokes(
         page_id: impl Into<String>,
         strokes: &[Stroke],
@@ -173,5 +194,22 @@ impl RenderPacket {
             full_redraw: false,
             revision,
         }
+    }
+
+    pub(crate) fn merge(&mut self, packet: Self) {
+        if packet.full_redraw {
+            *self = packet;
+            return;
+        }
+
+        self.page_id = packet.page_id;
+        self.render_items.extend(packet.render_items);
+        self.dirty_regions.extend(packet.dirty_regions);
+        self.deleted_stroke_ids.extend(packet.deleted_stroke_ids);
+        if !packet.selected_stroke_ids.is_empty() {
+            self.selected_stroke_ids = packet.selected_stroke_ids;
+        }
+        self.full_redraw = self.full_redraw || packet.full_redraw;
+        self.revision = packet.revision;
     }
 }

@@ -1,3 +1,14 @@
+use super::WritingEngine;
+use crate::geometry::{Point, Rect};
+use crate::history::command::Command;
+use crate::render::render_item::RenderItem;
+use crate::render::render_packet::RenderPacket;
+use crate::selection::selection_transform::{scale_stroke, translate_stroke};
+use crate::stroke::stroke::{next_stroke_id, Stroke};
+use crate::stroke::stroke_style::StrokeStyle;
+use crate::tool::tool_type::ToolType;
+use crate::tool::{fountain_pen_tool, highlighter_tool, pen_tool, pencil_tool, text_tool};
+
 impl WritingEngine {
     pub fn set_tool(&mut self, tool_type: ToolType) {
         self.current_style = Self::default_style_for_tool(&tool_type);
@@ -16,7 +27,6 @@ impl WritingEngine {
             ToolType::Pen | ToolType::Ballpoint => pen_tool::default_style(),
             ToolType::FountainPen => fountain_pen_tool::default_style(),
             ToolType::Pencil => pencil_tool::default_style(),
-            ToolType::Marker => marker_tool::default_style(),
             ToolType::Highlighter => highlighter_tool::default_style(),
             ToolType::Eraser => StrokeStyle::pen("#FFFFFF", 24.0),
             ToolType::Lasso => StrokeStyle::pen("#22685F", 2.0),
@@ -166,9 +176,7 @@ impl WritingEngine {
         let dirty_rects: Vec<Rect> = deleted.iter().map(|stroke| stroke.bounding_box).collect();
         page.remove_strokes_by_ids(&deleted_ids);
         page.selected_stroke_ids.clear();
-        for stroke_id in &deleted_ids {
-            self.render_cache.remove(stroke_id);
-        }
+        self.render_cache.remove_strokes(&deleted_ids);
 
         let command = Command::DeleteStroke {
             page_id: page_id.to_string(),

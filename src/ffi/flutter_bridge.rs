@@ -5,6 +5,8 @@ use crate::pdf::pdf_export_model::PdfExportOptions;
 use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::SearchQuery;
 
+use super::OpenDocumentRequest;
+
 pub fn handle_pointer_event_json(
     engine: &mut WritingEngine,
     input_json: &str,
@@ -55,14 +57,6 @@ pub fn workspace_open_new_document_json(
     workspace: &mut WorkspaceEngine,
     input_json: &str,
 ) -> Result<(), String> {
-    #[derive(serde::Deserialize)]
-    struct OpenDocumentRequest {
-        document_id: String,
-        title: String,
-        width: f32,
-        height: f32,
-    }
-
     let request: OpenDocumentRequest =
         serde_json::from_str(input_json).map_err(|error| error.to_string())?;
     workspace

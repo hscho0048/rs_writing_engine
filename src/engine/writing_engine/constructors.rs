@@ -1,3 +1,18 @@
+use super::WritingEngine;
+use crate::geometry::Rect;
+use crate::history::operation_log::OperationLog;
+use crate::history::undo_redo_manager::UndoRedoManager;
+use crate::input::hover_state::HoverState;
+use crate::input::pointer_state::PointerState;
+use crate::render::render_cache::RenderCache;
+use crate::search::ocr_result::OcrResult;
+use crate::search::search_index::SearchIndex;
+use crate::storage::document_data::DocumentData;
+use crate::stroke::stroke::reserve_stroke_sequence_after;
+use crate::stroke::stroke_style::StrokeStyle;
+use crate::tool::tool_type::ToolType;
+use crate::transform::viewport::Viewport;
+
 impl WritingEngine {
     pub fn new(
         document_id: impl Into<String>,
@@ -52,4 +67,27 @@ impl WritingEngine {
     pub fn current_page_id(&self) -> &str {
         &self.current_page_id
     }
+}
+
+fn search_index_from_document_pdf_text(document: &DocumentData) -> SearchIndex {
+    let mut search_index = SearchIndex::default();
+    for page in &document.pages {
+        let Some(text) = page
+            .pdf_text
+            .as_ref()
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty())
+        else {
+            continue;
+        };
+        search_index.apply_ocr_result(OcrResult {
+            page_id: page.page_id.clone(),
+            block_id: "pdf_text".to_string(),
+            text: text.to_string(),
+            confidence: 1.0,
+            bbox: Rect::new(0.0, 0.0, page.width, page.height),
+            stroke_ids: Vec::new(),
+        });
+    }
+    search_index
 }

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use super::render_item::RenderItem;
+use crate::stroke::stroke::Stroke;
 
 #[derive(Clone, Debug, Default)]
 pub struct RenderCache {
@@ -18,5 +19,17 @@ impl RenderCache {
 
     pub fn clear(&mut self) {
         self.items_by_stroke_id.clear();
+    }
+
+    pub(crate) fn upsert_strokes(&mut self, strokes: &[Stroke]) {
+        for stroke in strokes {
+            self.upsert(RenderItem::from_stroke(stroke, false));
+        }
+    }
+
+    pub(crate) fn remove_strokes(&mut self, stroke_ids: &[String]) {
+        for stroke_id in stroke_ids {
+            self.remove(stroke_id);
+        }
     }
 }

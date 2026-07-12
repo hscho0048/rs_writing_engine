@@ -1,4 +1,7 @@
-fn extract_text_from_content(content: &[u8]) -> String {
+use super::string_decoder::{decode_pdf_bytes, is_pdf_delimiter, is_pdf_operator, push_newline};
+use super::ContentToken;
+
+pub(super) fn extract_text_from_content(content: &[u8]) -> String {
     let mut cursor = 0;
     let mut in_text = false;
     let mut operands: Vec<String> = Vec::new();

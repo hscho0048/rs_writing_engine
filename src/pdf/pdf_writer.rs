@@ -8,6 +8,7 @@ use crate::stroke::stroke::Stroke;
 use crate::tool::tool_type::ToolType;
 
 use super::pdf_annotation::{AnnotationData, AnnotationType};
+use super::pdf_builder::PdfBuilder;
 use super::pdf_export_model::PdfExportOptions;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -383,74 +384,79 @@ fn pdf_text_string(text: &str) -> String {
     output
 }
 
-#[derive(Default)]
-struct PdfBuilder {
-    objects: Vec<Option<Vec<u8>>>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl PdfBuilder {
-    fn reserve_object(&mut self) -> usize {
-        self.objects.push(None);
-        self.objects.len()
+    #[test]
+    fn rejects_an_empty_document() {
+        let mut document = DocumentData::new("doc", "Empty", 612.0, 792.0);
+        document.pages.clear();
+
+        assert_eq!(
+            export_document_to_pdf(&document, &PdfExportOptions::default(), &[]),
+            Err(PdfExportError::EmptyDocument)
+        );
     }
 
-    fn add_object(&mut self, data: impl Into<Vec<u8>>) -> usize {
-        let id = self.reserve_object();
-        self.set_object(id, data);
-        id
+    #[test]
+    fn rejects_non_positive_page_dimensions() {
+        let mut document = DocumentData::new("doc", "Invalid", 612.0, 792.0);
+        document.pages[0].width = 0.0;
+
+        assert_eq!(
+            export_document_to_pdf(&document, &PdfExportOptions::default(), &[]),
+            Err(PdfExportError::InvalidPageSize {
+                page_id: "page_001".to_string(),
+                width: 0.0,
+                height: 792.0,
+            })
+        );
     }
 
-    fn add_stream(&mut self, stream: &[u8]) -> usize {
-        let mut object = format!("<< /Length {} >>\nstream\n", stream.len()).into_bytes();
-        object.extend_from_slice(stream);
-        if !stream.ends_with(b"\n") {
-            object.push(b'\n');
+    #[test]
+    fn emitted_xref_offsets_are_valid_and_deterministic() {
+        let document = DocumentData::new("doc", "Deterministic", 612.0, 792.0);
+        let options = PdfExportOptions::default();
+        let first = export_document_to_pdf(&document, &options, &[]).unwrap();
+        let second = export_document_to_pdf(&document, &options, &[]).unwrap();
+        assert_eq!(first, second);
+
+        let startxref_marker = find(&first, b"startxref\n", 0);
+        let eof = find(&first, b"\n%%EOF", startxref_marker);
+        let xref_offset: usize =
+            std::str::from_utf8(&first[startxref_marker + b"startxref\n".len()..eof])
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+        assert!(first[xref_offset..].starts_with(b"xref\n"));
+
+        let trailer = find(&first, b"trailer\n", xref_offset);
+        let mut lines = std::str::from_utf8(&first[xref_offset..trailer])
+            .unwrap()
+            .lines();
+        assert_eq!(lines.next(), Some("xref"));
+        let header: Vec<usize> = lines
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|value| value.parse().unwrap())
+            .collect();
+        assert_eq!(header[0], 0);
+        assert_eq!(lines.next(), Some("0000000000 65535 f "));
+        for object_id in 1..header[1] {
+            let line = lines.next().unwrap();
+            let offset: usize = line[..10].parse().unwrap();
+            assert!(first[offset..].starts_with(format!("{object_id} 0 obj\n").as_bytes()));
         }
-        object.extend_from_slice(b"endstream\n");
-        self.add_object(object)
     }
 
-    fn set_object(&mut self, id: usize, data: impl Into<Vec<u8>>) {
-        self.objects[id - 1] = Some(data.into());
-    }
-
-    fn finish(self, root_id: usize, info_id: Option<usize>) -> Vec<u8> {
-        let mut output = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
-        let mut offsets = vec![0usize; self.objects.len() + 1];
-
-        for (index, object) in self.objects.into_iter().enumerate() {
-            let object_id = index + 1;
-            offsets[object_id] = output.len();
-            output.extend_from_slice(format!("{object_id} 0 obj\n").as_bytes());
-            output.extend_from_slice(&object.unwrap_or_default());
-            if !output.ends_with(b"\n") {
-                output.push(b'\n');
-            }
-            output.extend_from_slice(b"endobj\n");
-        }
-
-        let xref_offset = output.len();
-        output.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
-        output.extend_from_slice(b"0000000000 65535 f \n");
-        for offset in offsets.iter().skip(1) {
-            output.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-        }
-
-        output.extend_from_slice(b"trailer\n");
-        if let Some(info_id) = info_id {
-            output.extend_from_slice(
-                format!(
-                    "<< /Size {} /Root {root_id} 0 R /Info {info_id} 0 R >>\n",
-                    offsets.len()
-                )
-                .as_bytes(),
-            );
-        } else {
-            output.extend_from_slice(
-                format!("<< /Size {} /Root {root_id} 0 R >>\n", offsets.len()).as_bytes(),
-            );
-        }
-        output.extend_from_slice(format!("startxref\n{xref_offset}\n%%EOF\n").as_bytes());
-        output
+    fn find(bytes: &[u8], needle: &[u8], from: usize) -> usize {
+        bytes[from..]
+            .windows(needle.len())
+            .position(|window| window == needle)
+            .map(|offset| from + offset)
+            .expect("PDF marker must exist")
     }
 }

@@ -6,7 +6,7 @@ This project is generated from the final Rust writing engine requirements docume
 
 ## Included MVP Scope
 
-- Pen, pencil, marker, and highlighter stroke creation
+- Pen, pencil, and highlighter stroke creation
 - Page-coordinate storage with viewport-based coordinate mapping
 - Strict touch blocking outside gesture mode
 - Platform-neutral palm rejection and stylus button input fields
@@ -47,7 +47,7 @@ cargo install wasm-pack
 wasm-pack build --target web --features wasm
 ```
 
-A minimal browser demo is available in `examples/simple-web`. After building the WASM package, serve the repository root and open `http://localhost:8088/examples/simple-web/`. The demo includes a `Run all tool test` button that exercises Pen, Pencil, Marker, Highlighter, Eraser, Lasso, Shape, Text, search, and PDF export.
+A minimal browser demo is available in `examples/simple-web`. After building the WASM package, serve the repository root and open `http://localhost:8088/examples/simple-web/`. The demo includes a `Run all tool test` button that exercises Pen, Pencil, Highlighter, Eraser, Lasso, Shape, Text, search, and PDF export.
 
 ## Minimal Usage
 

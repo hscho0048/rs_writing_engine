@@ -97,5 +97,9 @@ mod document_pages;
 mod eraser;
 #[path = "engine_smoke/lasso.rs"]
 mod lasso;
+#[path = "engine_smoke/page_reordering.rs"]
+mod page_reordering;
 #[path = "engine_smoke/pointer.rs"]
 mod pointer;
+#[path = "engine_smoke/workspace_errors.rs"]
+mod workspace_errors;

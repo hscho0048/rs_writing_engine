@@ -1,3 +1,9 @@
+use super::backend_result::haptics_error_result;
+use super::{HapticManager, HapticTimelineEvent, ERASE_PULSE_THROTTLE_MS, INTENSITY_THROTTLE_MS};
+use crate::haptics::types::{
+    intensity_bucket, HapticCue, HapticTool, HapticWaveform, HapticsBackend, NativePointerId,
+};
+
 impl<B: HapticsBackend> HapticManager<B> {
     /// Apply a stroke-lifecycle cue extracted from an input event. This is
     /// the only entry point on the pointer path. Deterministic state machine:
@@ -65,30 +71,11 @@ impl<B: HapticsBackend> HapticManager<B> {
     fn apply_cue_inner(&mut self, cue: HapticCue) {
         match cue {
             HapticCue::StrokeBegin {
-                pointer: Some(pointer),
-                tool: Some(tool),
+                pointer,
+                tool,
                 pressure,
                 timestamp,
-            } => {
-                self.last_event = Some("stroke_begin");
-                self.begin_feedback(pointer, tool, pressure, timestamp, true);
-            }
-            HapticCue::StrokeBegin { pointer: None, .. } => {
-                self.last_event = Some("stroke_begin");
-                self.last_backend_attempted = false;
-                self.last_backend_result = Some("no_native_pointer");
-            }
-            HapticCue::StrokeBegin {
-                pointer: Some(pointer),
-                tool: None,
-                ..
-            } => {
-                self.last_event = Some("stroke_begin");
-                self.last_stop_reason = Some("no haptic tool for stroke");
-                self.last_backend_attempted = false;
-                self.last_backend_result = Some("no_haptic_tool");
-                self.stop_feedback(pointer);
-            }
+            } => self.handle_stroke_begin(pointer, tool, pressure, timestamp),
             HapticCue::StrokeUpdate {
                 pointer: Some(pointer),
                 tool,
@@ -144,39 +131,11 @@ impl<B: HapticsBackend> HapticManager<B> {
                 self.last_backend_attempted = false;
                 self.last_backend_result = Some("no_native_pointer");
             }
-            HapticCue::StrokeEnd { pointer: Some(p) } => {
-                self.last_event = Some("stroke_end");
-                self.last_stop_reason = Some("stroke end");
-                let was_active = self.active_feedback.contains_key(&p);
-                self.stop_feedback(p);
-                self.last_backend_attempted = was_active;
-                self.last_backend_result = Some(if was_active { "stopped" } else { "not_active" });
+            HapticCue::StrokeEnd { pointer } => {
+                self.finish_stroke_feedback(pointer, "stroke_end", "stroke end")
             }
-            HapticCue::StrokeEnd { pointer: None } => {
-                self.last_event = Some("stroke_end");
-                self.last_stop_reason = Some("stroke end");
-                self.last_backend_attempted = false;
-                self.last_backend_result = Some("no_native_pointer");
-            }
-            HapticCue::StrokeCancel {
-                pointer: Some(p),
-                reason,
-            } => {
-                self.last_event = Some("stroke_cancel");
-                self.last_stop_reason = Some(reason);
-                let was_active = self.active_feedback.contains_key(&p);
-                self.stop_feedback(p);
-                self.last_backend_attempted = was_active;
-                self.last_backend_result = Some(if was_active { "stopped" } else { "not_active" });
-            }
-            HapticCue::StrokeCancel {
-                pointer: None,
-                reason,
-            } => {
-                self.last_event = Some("stroke_cancel");
-                self.last_stop_reason = Some(reason);
-                self.last_backend_attempted = false;
-                self.last_backend_result = Some("no_native_pointer");
+            HapticCue::StrokeCancel { pointer, reason } => {
+                self.finish_stroke_feedback(pointer, "stroke_cancel", reason)
             }
             HapticCue::EraseCommit {
                 pointer,
@@ -187,47 +146,96 @@ impl<B: HapticsBackend> HapticManager<B> {
                 // running continuous eraser feedback (SimpleHaptics plays one
                 // feedback at a time — a pulse would cut it). The pulse is
                 // the erase feedback for click-only pens.
-                if erased_count == 0 {
-                    self.last_event = Some("erase_commit");
-                    self.last_backend_attempted = false;
-                    self.last_backend_result = Some("no_erase");
-                    return;
-                }
-                self.last_event = Some("erase_commit");
-                let Some(pointer) = pointer else {
-                    self.last_backend_attempted = false;
-                    self.last_backend_result = Some("no_native_pointer");
-                    return;
-                };
-                if !self.settings.enabled {
-                    self.last_backend_attempted = false;
-                    self.last_backend_result = Some("haptics_disabled");
-                    return;
-                }
-                if self.active_feedback.contains_key(&pointer) {
-                    self.last_backend_attempted = false;
-                    self.last_backend_result = Some("continuous_active");
-                    return;
-                }
-                if timestamp.saturating_sub(self.last_erase_pulse_ms) < ERASE_PULSE_THROTTLE_MS {
-                    self.last_backend_attempted = false;
-                    self.last_backend_result = Some("throttled");
-                    return;
-                }
-                if !self.capabilities(pointer).supports(HapticWaveform::Click) {
-                    self.last_backend_attempted = true;
-                    self.last_backend_result = Some("unsupported_waveform");
-                    return;
-                }
-                self.last_erase_pulse_ms = timestamp;
-                self.last_backend_attempted = true;
-                self.last_backend_result = match self.backend.pulse_click(pointer) {
-                    Ok(()) => Some("sent"),
-                    Err(error) => Some(haptics_error_result(&error)),
-                };
+                self.handle_erase_commit(pointer, erased_count, timestamp);
             }
             _ => {}
         }
     }
 
+    fn handle_stroke_begin(
+        &mut self,
+        pointer: Option<NativePointerId>,
+        tool: Option<HapticTool>,
+        pressure: Option<f32>,
+        timestamp: u64,
+    ) {
+        self.last_event = Some("stroke_begin");
+        let Some(pointer) = pointer else {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("no_native_pointer");
+            return;
+        };
+        let Some(tool) = tool else {
+            self.last_stop_reason = Some("no haptic tool for stroke");
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("no_haptic_tool");
+            self.stop_feedback(pointer);
+            return;
+        };
+        self.begin_feedback(pointer, tool, pressure, timestamp, true);
+    }
+
+    fn finish_stroke_feedback(
+        &mut self,
+        pointer: Option<NativePointerId>,
+        event: &'static str,
+        reason: &'static str,
+    ) {
+        self.last_event = Some(event);
+        self.last_stop_reason = Some(reason);
+        let Some(pointer) = pointer else {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("no_native_pointer");
+            return;
+        };
+        let was_active = self.active_feedback.contains_key(&pointer);
+        self.stop_feedback(pointer);
+        self.last_backend_attempted = was_active;
+        self.last_backend_result = Some(if was_active { "stopped" } else { "not_active" });
+    }
+
+    fn handle_erase_commit(
+        &mut self,
+        pointer: Option<NativePointerId>,
+        erased_count: u32,
+        timestamp: u64,
+    ) {
+        self.last_event = Some("erase_commit");
+        if erased_count == 0 {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("no_erase");
+            return;
+        }
+        let Some(pointer) = pointer else {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("no_native_pointer");
+            return;
+        };
+        if !self.settings.enabled {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("haptics_disabled");
+            return;
+        }
+        if self.active_feedback.contains_key(&pointer) {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("continuous_active");
+            return;
+        }
+        if timestamp.saturating_sub(self.last_erase_pulse_ms) < ERASE_PULSE_THROTTLE_MS {
+            self.last_backend_attempted = false;
+            self.last_backend_result = Some("throttled");
+            return;
+        }
+        if !self.capabilities(pointer).supports(HapticWaveform::Click) {
+            self.last_backend_attempted = true;
+            self.last_backend_result = Some("unsupported_waveform");
+            return;
+        }
+        self.last_erase_pulse_ms = timestamp;
+        self.last_backend_attempted = true;
+        self.last_backend_result = match self.backend.pulse_click(pointer) {
+            Ok(()) => Some("sent"),
+            Err(error) => Some(haptics_error_result(&error)),
+        };
+    }
 }

@@ -15,7 +15,6 @@ pub struct NativePointerId(pub u32);
 pub enum HapticTool {
     Pen,
     Pencil,
-    Marker,
     Highlighter,
     Eraser,
 }
@@ -25,7 +24,6 @@ impl HapticTool {
         match tool {
             ToolType::Pen | ToolType::Ballpoint | ToolType::FountainPen => Some(HapticTool::Pen),
             ToolType::Pencil => Some(HapticTool::Pencil),
-            ToolType::Marker => Some(HapticTool::Marker),
             ToolType::Highlighter => Some(HapticTool::Highlighter),
             ToolType::Eraser => Some(HapticTool::Eraser),
             ToolType::Lasso | ToolType::Shape | ToolType::Text => None,
@@ -62,6 +60,19 @@ impl HapticEvent {
                 HapticWaveform::Error
             }
         }
+    }
+
+    /// Whether this pulse is allowed to cut active continuous inking feedback.
+    /// SimpleHaptics plays one feedback at a time, so a one-shot pulse replaces
+    /// (chops) a running continuous waveform. Only serious attention/failure
+    /// events earn that interruption; routine pulses (tool select, click,
+    /// success, undo/redo/save success, shape snap) are suppressed mid-stroke
+    /// so the writing texture stays smooth.
+    pub fn may_interrupt_continuous(self) -> bool {
+        matches!(
+            self,
+            HapticEvent::Error | HapticEvent::SaveError | HapticEvent::InvalidAction
+        )
     }
 }
 
@@ -195,7 +206,6 @@ pub fn preferred_waveform_for_tool(tool: HapticTool) -> HapticWaveform {
     match tool {
         HapticTool::Pen => HapticWaveform::InkContinuous,
         HapticTool::Pencil => HapticWaveform::PencilContinuous,
-        HapticTool::Marker => HapticWaveform::MarkerContinuous,
         HapticTool::Highlighter => HapticWaveform::ChiselMarkerContinuous,
         HapticTool::Eraser => HapticWaveform::EraserContinuous,
     }
@@ -222,8 +232,9 @@ pub fn intensity_bucket(pressure: f32, current: Option<u8>) -> u8 {
     match current {
         Some(0) if pressure <= INTENSITY_BUCKET_LOW_THRESHOLD + INTENSITY_BUCKET_HYSTERESIS => 0,
         Some(1)
-            if pressure >= INTENSITY_BUCKET_LOW_THRESHOLD - INTENSITY_BUCKET_HYSTERESIS
-                && pressure <= INTENSITY_BUCKET_HIGH_THRESHOLD + INTENSITY_BUCKET_HYSTERESIS =>
+            if (INTENSITY_BUCKET_LOW_THRESHOLD - INTENSITY_BUCKET_HYSTERESIS
+                ..=INTENSITY_BUCKET_HIGH_THRESHOLD + INTENSITY_BUCKET_HYSTERESIS)
+                .contains(&pressure) =>
         {
             1
         }

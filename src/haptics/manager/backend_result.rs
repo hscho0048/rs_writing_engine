@@ -1,4 +1,6 @@
-fn haptics_error_result(error: &HapticsError) -> &'static str {
+use crate::haptics::types::HapticsError;
+
+pub(super) fn haptics_error_result(error: &HapticsError) -> &'static str {
     match error {
         HapticsError::Unsupported
         | HapticsError::NoNativePointerId

@@ -1,9 +1,14 @@
 use std::collections::HashMap;
 
 use super::types::{
-    intensity_bucket, intensity_for_bucket, waveform_for_tool, HapticCue, HapticEvent, HapticTool,
-    HapticWaveform, HapticsBackend, HapticsCapabilities, HapticsError, NativePointerId,
+    HapticTool, HapticWaveform, HapticsBackend, HapticsCapabilities, NativePointerId,
 };
+
+mod backend_result;
+mod constructors_state;
+mod cue_routing;
+mod feedback_lifecycle;
+mod waveform_pulses;
 
 /// Minimum event-time between intensity restarts of continuous feedback.
 /// Bucket changes inside this window are ignored (the next update past the
@@ -105,14 +110,5 @@ pub struct HapticManager<B: HapticsBackend> {
     timeline_seq: u64,
 }
 
-include!("manager/constructors_state.rs");
-include!("manager/cue_routing.rs");
-include!("manager/feedback_lifecycle.rs");
-include!("manager/waveform_pulses.rs");
-include!("manager/free_helpers.rs");
-
 #[cfg(test)]
-mod tests {
-    include!("manager/test_support.rs");
-    include!("manager/test_cases.rs");
-}
+mod tests;

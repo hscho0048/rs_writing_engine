@@ -1,4 +1,4 @@
-fn decode_pdf_bytes(bytes: &[u8]) -> String {
+pub(super) fn decode_pdf_bytes(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xfe, 0xff]) {
         return decode_utf16be(&bytes[2..]);
     }
@@ -50,7 +50,7 @@ fn decode_utf16le(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn normalize_extracted_text(text: &str) -> String {
+pub(super) fn normalize_extracted_text(text: &str) -> String {
     text.lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|line| !line.trim().is_empty())
@@ -58,7 +58,7 @@ fn normalize_extracted_text(text: &str) -> String {
         .join("\n")
 }
 
-fn append_content_text(output: &mut String, text: &str) {
+pub(super) fn append_content_text(output: &mut String, text: &str) {
     let text = text.trim();
     if text.is_empty() {
         return;
@@ -69,17 +69,17 @@ fn append_content_text(output: &mut String, text: &str) {
     output.push_str(text);
 }
 
-fn push_newline(output: &mut String) {
+pub(super) fn push_newline(output: &mut String) {
     if !output.ends_with('\n') {
         output.push('\n');
     }
 }
 
-fn is_pdf_operator(word: &str) -> bool {
+pub(super) fn is_pdf_operator(word: &str) -> bool {
     word.chars()
         .all(|ch| ch.is_ascii_alphabetic() || ch == '\'' || ch == '"')
 }
 
-fn is_pdf_delimiter(byte: u8) -> bool {
+pub(super) fn is_pdf_delimiter(byte: u8) -> bool {
     matches!(byte, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}')
 }

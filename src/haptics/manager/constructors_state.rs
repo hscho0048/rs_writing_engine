@@ -1,3 +1,8 @@
+use std::collections::HashMap;
+
+use super::{HapticManager, HapticTimelineEvent, HapticsSettings, TIMELINE_CAPACITY};
+use crate::haptics::types::HapticsBackend;
+
 impl<B: HapticsBackend> HapticManager<B> {
     pub fn new(backend: B) -> Self {
         Self::with_settings(backend, HapticsSettings::default())
@@ -60,7 +65,7 @@ impl<B: HapticsBackend> HapticManager<B> {
         self.push_timeline_entry(entry);
     }
 
-    fn push_timeline_entry(&mut self, mut entry: HapticTimelineEvent) {
+    pub(super) fn push_timeline_entry(&mut self, mut entry: HapticTimelineEvent) {
         if self.timeline.len() == TIMELINE_CAPACITY {
             self.timeline.pop_front();
         }
@@ -118,5 +123,4 @@ impl<B: HapticsBackend> HapticManager<B> {
     pub fn cached_capability_count(&self) -> usize {
         self.capability_cache.len()
     }
-
 }

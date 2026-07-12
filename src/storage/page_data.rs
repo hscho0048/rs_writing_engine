@@ -9,6 +9,10 @@ pub struct PageData {
     pub page_id: String,
     pub width: f32,
     pub height: f32,
+    // Source-page display rotation in degrees (0/90/180/270), stored per page so an
+    // imported PDF with rotated pages keeps ink aligned on export. serde default keeps
+    // documents saved before per-page rotation loading unchanged (they read as 0).
+    #[serde(default)]
     pub rotation: f32,
     pub template_id: Option<String>,
     pub background: Option<String>,

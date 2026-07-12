@@ -34,6 +34,91 @@ fn pen_stroke_is_committed_on_pointer_up() {
 }
 
 #[test]
+fn pen_preview_moves_emit_only_the_changed_tail() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Pen);
+
+    let down = engine.handle_pointer_event(event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        10.0,
+        10.0,
+        1,
+    ));
+    assert_eq!(down.render_items[0].points_start, None);
+
+    let move_packet = engine.handle_pointer_event(event(
+        InputEventType::PointerMove,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        2,
+    ));
+    assert_eq!(move_packet.render_items[0].points_start, Some(1));
+    assert_eq!(move_packet.render_items[0].points.len(), 1);
+}
+
+#[test]
+fn pointer_cancel_discards_the_active_stroke() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerDown,
+        ToolType::Pen,
+        42,
+        10.0,
+        10.0,
+        1,
+    ));
+    engine.handle_pointer_event(tool_event(
+        InputEventType::PointerCancel,
+        ToolType::Pen,
+        42,
+        20.0,
+        20.0,
+        2,
+    ));
+    let packet = engine.handle_pointer_event(tool_event(
+        InputEventType::PointerUp,
+        ToolType::Pen,
+        42,
+        30.0,
+        30.0,
+        3,
+    ));
+
+    assert!(packet.render_items.is_empty());
+    assert!(engine
+        .document()
+        .get_page("page_001")
+        .unwrap()
+        .strokes
+        .is_empty());
+    assert!(!engine.can_undo());
+}
+
+#[test]
+fn pointer_leave_clears_terminal_pointer_state() {
+    let mut state = PointerState::default();
+    state.update(&event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        10.0,
+        10.0,
+        1,
+    ));
+    assert!(state.pen_active());
+    state.update(&event(
+        InputEventType::PointerLeave,
+        PointerType::Pen,
+        10.0,
+        10.0,
+        2,
+    ));
+    assert!(!state.pen_active());
+}
+
+#[test]
 fn touch_input_is_blocked_outside_gesture_mode() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     engine.set_tool(ToolType::Pen);

@@ -1,4 +1,11 @@
-fn parse_indirect_objects(pdf_bytes: &[u8]) -> Vec<RawPdfObject> {
+use std::io::Read;
+
+use flate2::read::ZlibDecoder;
+
+use super::RawPdfObject;
+use crate::pdf::pdf_importer::find_bytes;
+
+pub(super) fn parse_indirect_objects(pdf_bytes: &[u8]) -> Vec<RawPdfObject> {
     let mut objects = Vec::new();
     let mut cursor = 0;
     while let Some(marker_index) = find_bytes(pdf_bytes, b" obj", cursor) {
@@ -32,14 +39,14 @@ fn parse_indirect_objects(pdf_bytes: &[u8]) -> Vec<RawPdfObject> {
     objects
 }
 
-fn is_page_object(body: &[u8]) -> bool {
+pub(super) fn is_page_object(body: &[u8]) -> bool {
     let text = String::from_utf8_lossy(body);
     (text.contains("/Type /Page") || text.contains("/Type/Page"))
         && !text.contains("/Type /Pages")
         && !text.contains("/Type/Pages")
 }
 
-fn page_content_refs(body: &[u8]) -> Vec<(u32, u16)> {
+pub(super) fn page_content_refs(body: &[u8]) -> Vec<(u32, u16)> {
     let text = String::from_utf8_lossy(body);
     let Some(contents_index) = text.find("/Contents") else {
         return Vec::new();
@@ -78,7 +85,7 @@ fn indirect_refs_from_text(text: &str) -> Vec<(u32, u16)> {
     refs
 }
 
-fn decoded_stream_for_object(object: &RawPdfObject) -> Option<Vec<u8>> {
+pub(super) fn decoded_stream_for_object(object: &RawPdfObject) -> Option<Vec<u8>> {
     let stream_index = find_bytes(&object.body, b"stream", 0)?;
     let mut data_start = stream_index + b"stream".len();
     if object.body.get(data_start) == Some(&b'\r') {

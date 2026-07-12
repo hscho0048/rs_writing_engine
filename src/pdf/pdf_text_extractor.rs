@@ -1,9 +1,9 @@
-use std::collections::HashMap;
-use std::io::Read;
+mod content_scanner;
+mod extraction;
+mod object_parser;
+mod string_decoder;
 
-use flate2::read::ZlibDecoder;
-
-use super::pdf_importer::find_bytes;
+pub use extraction::{extract_pdf_page_text, extract_pdf_text_pages};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PdfPageText {
@@ -27,8 +27,5 @@ enum ContentToken {
     ArrayText(String),
 }
 
-include!("pdf_text_extractor/extraction.rs");
-include!("pdf_text_extractor/object_parser.rs");
-include!("pdf_text_extractor/content_scanner.rs");
-include!("pdf_text_extractor/string_decoder.rs");
-include!("pdf_text_extractor/tests.rs");
+#[cfg(test)]
+mod tests;

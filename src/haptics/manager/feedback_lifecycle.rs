@@ -1,3 +1,10 @@
+use super::backend_result::haptics_error_result;
+use super::{ActiveHapticFeedback, HapticManager};
+use crate::haptics::types::{
+    intensity_bucket, intensity_for_bucket, waveform_for_tool, HapticTool, HapticsBackend,
+    NativePointerId,
+};
+
 impl<B: HapticsBackend> HapticManager<B> {
     /// Pointer capture lost or app deactivated. With a known pointer stop just
     /// that pointer; with none, stop everything (safe: feedback is per-pen and
@@ -28,7 +35,7 @@ impl<B: HapticsBackend> HapticManager<B> {
     /// for a tool. The single place that talks to the backend for continuous
     /// feedback, so the skip logic below is the global spam bound: identical
     /// tool + waveform + bucket never re-sends.
-    fn begin_feedback(
+    pub(super) fn begin_feedback(
         &mut self,
         pointer: NativePointerId,
         tool: HapticTool,
@@ -59,14 +66,15 @@ impl<B: HapticsBackend> HapticManager<B> {
         self.last_requested_waveform_name = Some(waveform.name());
         // Intensity buckets only when the pen truthfully reports intensity
         // support; otherwise plain continuous. Stroke begin and tool
-        // transitions start at MAX-SAFE intensity regardless of the initial
-        // contact pressure: pen-down pressure is typically light, and a
-        // 0.x-intensity continuous start is imperceptible on real hardware
-        // (the "Arm Test click is felt but writing is not" symptom).
-        // Pressure buckets take over from the first throttled update.
+        // transitions start at a tool-specific bucket regardless of the light
+        // pen-down contact pressure: starting from the raw contact pressure
+        // (typically near zero) would begin below the perceptibility floor
+        // (the "Arm Test click is felt but writing is not" symptom). The
+        // per-tool bucket keeps writing subtle yet felt; pressure buckets take
+        // over from the first throttled update.
         let bucket = if caps.supports_intensity {
             if initial {
-                Some(2)
+                Some(initial_intensity_bucket_for_tool(tool))
             } else {
                 pressure.map(|pressure| intensity_bucket(pressure, None))
             }
@@ -138,5 +146,19 @@ impl<B: HapticsBackend> HapticManager<B> {
         self.active_feedback.clear();
         self.capability_cache.clear();
     }
+}
 
+/// Initial intensity bucket for a tool's continuous feedback, applied on
+/// stroke begin / tool transition before pressure buckets take over. Pens
+/// start subtle (bucket 1 = 0.8) so writing feels quiet and natural; the
+/// eraser starts firmer (bucket 2 = 1.0) because coarse erasing wants clearer
+/// tactile confirmation. All buckets sit above the perceptibility floor
+/// (bucket 0 = 0.6), so even the subtle start is still felt.
+// ponytail: hardware-tuning knob — if bucket 1 proves imperceptible on target
+// pens, raise pens to bucket 2 here; the floor lives in intensity_for_bucket.
+fn initial_intensity_bucket_for_tool(tool: HapticTool) -> u8 {
+    match tool {
+        HapticTool::Pen | HapticTool::Pencil | HapticTool::Highlighter => 1,
+        HapticTool::Eraser => 2,
+    }
 }

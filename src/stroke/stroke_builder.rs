@@ -1,5 +1,7 @@
 use crate::tool::tool_type::ToolType;
 
+use crate::geometry::Rect;
+
 use super::stroke::{next_stroke_id, Stroke};
 use super::stroke_point::StrokePoint;
 use super::stroke_smoothing;
@@ -12,6 +14,9 @@ pub struct StrokeBuilder {
     tool_type: ToolType,
     style: StrokeStyle,
     points: Vec<StrokePoint>,
+    smoothed_points: Vec<StrokePoint>,
+    point_bounds: Option<Rect>,
+    preview_emitted_point_count: usize,
     created_at: u64,
     audio_session_id: Option<String>,
     audio_time_ms: Option<u64>,
@@ -30,6 +35,9 @@ impl StrokeBuilder {
             tool_type,
             style,
             points: Vec::new(),
+            smoothed_points: Vec::new(),
+            point_bounds: None,
+            preview_emitted_point_count: 0,
             created_at,
             audio_session_id: None,
             audio_time_ms: None,
@@ -58,7 +66,18 @@ impl StrokeBuilder {
                 return;
             }
         }
+        self.point_bounds = Some(match self.point_bounds {
+            Some(bounds) => {
+                let left = bounds.x.min(point.x);
+                let top = bounds.y.min(point.y);
+                let right = bounds.right().max(point.x);
+                let bottom = bounds.bottom().max(point.y);
+                Rect::new(left, top, right - left, bottom - top)
+            }
+            None => Rect::new(point.x, point.y, 0.0, 0.0),
+        });
         self.points.push(point);
+        self.refresh_smoothed_tail();
     }
 
     pub fn tap_point(mut self, point: StrokePoint) -> Self {
@@ -92,6 +111,38 @@ impl StrokeBuilder {
             points,
             self.created_at,
         )))
+    }
+
+    pub fn build_preview_delta(&mut self) -> Option<Stroke> {
+        let point_count = self.smoothed_points.len();
+        if point_count <= self.preview_emitted_point_count {
+            return None;
+        }
+        let start_index = self
+            .preview_emitted_point_count
+            .saturating_sub(self.smoothing_radius());
+        self.preview_emitted_point_count = point_count;
+        let points = self.smoothed_points[start_index..].to_vec();
+        let mut stroke = Stroke::new(
+            self.stroke_id.clone(),
+            self.page_id.clone(),
+            self.tool_type.clone(),
+            self.style.clone(),
+            points,
+            self.created_at,
+        );
+        if let Some(bounds) = self.point_bounds {
+            stroke.bounding_box = bounds.inflate(self.style.width * 0.8);
+        }
+        Some(self.apply_audio_metadata(stroke))
+    }
+
+    pub fn mark_preview_emitted(&mut self) {
+        self.preview_emitted_point_count = self.smoothed_points.len();
+    }
+
+    pub fn preview_emitted_point_count(&self) -> usize {
+        self.preview_emitted_point_count
     }
 
     pub fn finish(self) -> Option<Stroke> {
@@ -135,13 +186,80 @@ impl StrokeBuilder {
     }
 
     fn smoothed_points(&self) -> Vec<StrokePoint> {
-        let radius = if self.style.smoothing_level >= 0.95 {
+        if self.smoothed_points.len() == self.points.len() {
+            return self.smoothed_points.clone();
+        }
+        stroke_smoothing::moving_average(&self.points, self.smoothing_radius())
+    }
+
+    fn smoothing_radius(&self) -> usize {
+        if self.style.smoothing_level >= 0.95 {
             2
         } else if self.style.smoothing_level >= 0.85 {
             1
         } else {
             0
-        };
-        stroke_smoothing::moving_average(&self.points, radius)
+        }
+    }
+
+    fn refresh_smoothed_tail(&mut self) {
+        let point_count = self.points.len();
+        let start_index = self
+            .smoothed_points
+            .len()
+            .saturating_sub(self.smoothing_radius() + 1);
+        self.smoothed_points.truncate(start_index.min(point_count));
+        while self.smoothed_points.len() < point_count {
+            let index = self.smoothed_points.len();
+            self.smoothed_points.push(stroke_smoothing::smoothed_point(
+                &self.points,
+                index,
+                self.smoothing_radius(),
+            ));
+        }
+        stroke_smoothing::refresh_speed_from(
+            &mut self.smoothed_points,
+            start_index.saturating_sub(1),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool::tool_type::ToolType;
+
+    #[test]
+    fn incremental_smoothing_matches_full_rebuild() {
+        let mut style = StrokeStyle::pen("#111", 4.0);
+        style.smoothing_level = 1.0;
+        let mut builder = StrokeBuilder::new("page_001", ToolType::Ballpoint, style, 1);
+        for index in 0..12 {
+            builder.add_point(StrokePoint::new(index as f32 * 2.0, index as f32, index));
+            assert_eq!(
+                builder.smoothed_points,
+                stroke_smoothing::moving_average(&builder.points, 2)
+            );
+        }
+    }
+
+    #[test]
+    fn preview_delta_only_contains_the_changed_tail() {
+        let mut builder = StrokeBuilder::new(
+            "page_001",
+            ToolType::Ballpoint,
+            StrokeStyle::pen("#111", 4.0),
+            1,
+        );
+        for index in 0..8 {
+            builder.add_point(StrokePoint::new(index as f32, 0.0, index));
+        }
+        let _ = builder.build_preview();
+        builder.mark_preview_emitted();
+        builder.add_point(StrokePoint::new(8.0, 0.0, 8));
+        let delta = builder.build_preview_delta().expect("new point delta");
+        assert_eq!(delta.points.len(), 1);
+        assert_eq!(delta.points[0].x, 8.0);
+        assert!(builder.build_preview_delta().is_none());
     }
 }

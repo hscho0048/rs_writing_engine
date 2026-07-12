@@ -1,4 +1,48 @@
+use super::WritingEngine;
+use crate::geometry::Point;
+use crate::input::input_event::{InputEvent, InputEventType, PointerType};
+use crate::input::touch_blocker::{InputDisposition, TouchBlocker};
+use crate::pdf::pdf_export_model::PdfExportOptions;
+use crate::pdf::pdf_writer::{export_document_to_pdf, PdfExportError};
+use crate::render::render_packet::RenderPacket;
+use crate::search::ocr_result::OcrResult;
+use crate::search::search_index::{SearchIndex, SearchQuery, SearchResult};
+use crate::storage::{deserializer, serializer};
+use crate::stroke::stroke_builder::StrokeBuilder;
+use crate::stroke::stroke_point::StrokePoint;
+use crate::tool::tool_type::ToolType;
+use crate::transform::coordinate_mapper::screen_to_page;
+
 impl WritingEngine {
+    pub(super) fn to_page_point(&self, event: &InputEvent) -> Point {
+        screen_to_page(event.x, event.y, self.viewport)
+    }
+
+    pub(super) fn empty_event_packet(&self, event: &InputEvent) -> RenderPacket {
+        self.empty_packet(event.page_id.clone())
+    }
+
+    pub(super) fn accepts_drawing_pointer(event: &InputEvent) -> bool {
+        matches!(&event.pointer_type, PointerType::Pen | PointerType::Mouse)
+            || (matches!(&event.pointer_type, PointerType::Touch) && event.allow_touch_drawing)
+    }
+
+    pub(super) fn temporary_tool_for_event(event: &InputEvent) -> Option<ToolType> {
+        if let Some(tool_type) = event.temporary_tool_type.clone() {
+            return Some(tool_type);
+        }
+        if event.has_stylus_eraser_intent() {
+            return Some(ToolType::Eraser);
+        }
+        None
+    }
+
+    pub(super) fn apply_temporary_style_overrides(&mut self, event: &InputEvent) {
+        if let Some(width) = event.temporary_tool_width {
+            self.current_style.width = width.max(0.1);
+        }
+    }
+
     pub fn handle_pointer_event(&mut self, event: InputEvent) -> RenderPacket {
         self.viewport = event.viewport();
         if !event.page_id.is_empty() {
@@ -145,6 +189,7 @@ impl WritingEngine {
                 .with_audio_metadata(event.audio_session_id.clone(), event.audio_time_ms);
                 builder.add_point(stroke_point);
                 let preview = builder.build_preview();
+                builder.mark_preview_emitted();
                 self.active_stroke_builder = Some(builder);
                 RenderPacket::from_stroke(&preview, true, self.bump_revision())
             }
@@ -153,8 +198,18 @@ impl WritingEngine {
                     return self.empty_event_packet(&event);
                 };
                 builder.add_point(stroke_point);
-                let preview = builder.build_preview();
-                RenderPacket::from_stroke(&preview, true, self.bump_revision())
+                let Some(preview_delta) = builder.build_preview_delta() else {
+                    return self.empty_event_packet(&event);
+                };
+                let start_index = builder
+                    .preview_emitted_point_count()
+                    .saturating_sub(preview_delta.points.len());
+                RenderPacket::from_stroke_segment(
+                    &preview_delta,
+                    start_index,
+                    true,
+                    self.bump_revision(),
+                )
             }
             InputEventType::PointerUp => {
                 let Some(mut builder) = self.active_stroke_builder.take() else {
@@ -165,291 +220,6 @@ impl WritingEngine {
                     return self.empty_event_packet(&event);
                 };
                 self.commit_stroke(stroke, event.timestamp)
-            }
-            _ => self.empty_event_packet(&event),
-        }
-    }
-
-    fn handle_eraser_event(&mut self, event: InputEvent) -> RenderPacket {
-        if !matches!(
-            &event.event_type,
-            InputEventType::PointerDown | InputEventType::PointerMove | InputEventType::PointerUp
-        ) {
-            return self.empty_event_packet(&event);
-        }
-
-        let page_point = self.to_page_point(&event);
-        let eraser = EraserEngine {
-            radius: (self.current_style.width.max(12.0)) / 2.0,
-        };
-        let eraser_centers = self.eraser_centers_for_event(&event, page_point, eraser.radius);
-        if eraser_centers.is_empty() {
-            return self.empty_event_packet(&event);
-        }
-        let Some(page) = self.current_document.get_page(&event.page_id) else {
-            return self.empty_event_packet(&event);
-        };
-        let hit_strokes: Vec<Stroke> = eraser
-            .hit_strokes_along_path(page, &eraser_centers)
-            .into_iter()
-            .cloned()
-            .collect();
-        if hit_strokes.is_empty() {
-            return self.empty_event_packet(&event);
-        }
-
-        if matches!(event.eraser_mode, EraserMode::Stroke) {
-            return self.handle_stroke_eraser_event(event, hit_strokes);
-        }
-
-        let mut deleted_ids = Vec::new();
-        let mut dirty_rects = Vec::new();
-        let mut replacement_strokes = Vec::new();
-        let mut commands = Vec::new();
-
-        for original in hit_strokes {
-            let erase_radius = eraser.radius + original.style.width * 0.5;
-            let Some(replacements) =
-                split_stroke_at_eraser_contacts(&original, &eraser_centers, erase_radius)
-            else {
-                continue;
-            };
-            deleted_ids.push(original.stroke_id.clone());
-            dirty_rects.push(original.bounding_box);
-            replacement_strokes.extend(replacements.clone());
-            commands.push(Command::ReplaceStroke {
-                page_id: event.page_id.clone(),
-                original,
-                replacements,
-            });
-        }
-
-        if commands.is_empty() {
-            return self.empty_event_packet(&event);
-        }
-
-        let Some(page_mut) = self.current_document.get_page_mut(&event.page_id) else {
-            return self.empty_event_packet(&event);
-        };
-        for command in &commands {
-            if let Command::ReplaceStroke {
-                original,
-                replacements,
-                ..
-            } = command
-            {
-                page_mut.replace_stroke(&original.stroke_id, replacements.clone());
-                self.render_cache.remove(&original.stroke_id);
-                // ponytail: inline, not cache_upsert — page_mut still borrows the
-                // document here, so a &mut self helper call would not borrow-check.
-                for replacement in replacements {
-                    self.render_cache
-                        .upsert(RenderItem::from_stroke(replacement, false));
-                }
-            }
-        }
-
-        let command = if commands.len() == 1 {
-            commands.remove(0)
-        } else {
-            Command::Batch { commands }
-        };
-        self.undo_redo_manager.record(command.clone());
-        self.operation_log.push(command, event.timestamp);
-
-        RenderPacket::replacement(
-            event.page_id,
-            deleted_ids,
-            &replacement_strokes,
-            dirty_rects,
-            self.bump_revision(),
-        )
-    }
-
-    fn handle_stroke_eraser_event(
-        &mut self,
-        event: InputEvent,
-        hit_strokes: Vec<Stroke>,
-    ) -> RenderPacket {
-        if hit_strokes.is_empty() {
-            return self.empty_event_packet(&event);
-        }
-
-        let deleted_ids: Vec<String> = hit_strokes
-            .iter()
-            .map(|stroke| stroke.stroke_id.clone())
-            .collect();
-        let dirty_rects: Vec<Rect> = hit_strokes
-            .iter()
-            .map(|stroke| stroke.bounding_box)
-            .collect();
-
-        let Some(page_mut) = self.current_document.get_page_mut(&event.page_id) else {
-            return self.empty_event_packet(&event);
-        };
-        // Record each stroke's current index before removal so undo can restore z-order.
-        let indices: Vec<usize> = deleted_ids
-            .iter()
-            .map(|id| {
-                page_mut
-                    .strokes
-                    .iter()
-                    .position(|stroke| &stroke.stroke_id == id)
-                    .unwrap_or(usize::MAX)
-            })
-            .collect();
-        page_mut.remove_strokes_by_ids(&deleted_ids);
-        for stroke_id in &deleted_ids {
-            self.render_cache.remove(stroke_id);
-        }
-
-        let command = Command::DeleteStroke {
-            page_id: event.page_id.clone(),
-            strokes: hit_strokes,
-            indices,
-        };
-        self.undo_redo_manager.record(command.clone());
-        self.operation_log.push(command, event.timestamp);
-
-        RenderPacket::deletion(
-            event.page_id,
-            deleted_ids,
-            dirty_rects,
-            self.bump_revision(),
-        )
-    }
-
-    fn handle_shape_event(&mut self, event: InputEvent) -> RenderPacket {
-        if !Self::accepts_drawing_pointer(&event) {
-            return self.empty_event_packet(&event);
-        }
-
-        let page_point = self.to_page_point(&event);
-        let stroke_point = StrokePoint::from_event(&event, page_point.x, page_point.y);
-
-        match &event.event_type {
-            InputEventType::PointerDown => {
-                let mut builder = StrokeBuilder::new(
-                    event.page_id.clone(),
-                    ToolType::Shape,
-                    self.current_style.clone(),
-                    event.timestamp,
-                )
-                .with_audio_metadata(event.audio_session_id.clone(), event.audio_time_ms);
-                builder.add_point(stroke_point);
-                let Some(preview) = builder.build_line_preview() else {
-                    return self.empty_event_packet(&event);
-                };
-                self.active_stroke_builder = Some(builder);
-                RenderPacket::from_stroke(&preview, true, self.bump_revision())
-            }
-            InputEventType::PointerMove => {
-                let Some(builder) = self.active_stroke_builder.as_mut() else {
-                    return self.empty_event_packet(&event);
-                };
-                builder.add_point(stroke_point);
-                let Some(preview) = builder.build_line_preview() else {
-                    return self.empty_event_packet(&event);
-                };
-                RenderPacket::from_stroke(&preview, true, self.bump_revision())
-            }
-            InputEventType::PointerUp => {
-                let Some(mut builder) = self.active_stroke_builder.take() else {
-                    return self.empty_event_packet(&event);
-                };
-                builder.add_point(stroke_point);
-                let Some(stroke) = builder.finish_line() else {
-                    return self.empty_event_packet(&event);
-                };
-                self.commit_stroke(stroke, event.timestamp)
-            }
-            _ => self.empty_event_packet(&event),
-        }
-    }
-
-    fn handle_text_event(&mut self, event: InputEvent) -> RenderPacket {
-        if !matches!(&event.event_type, InputEventType::PointerDown) {
-            return self.empty_event_packet(&event);
-        }
-        if !Self::accepts_drawing_pointer(&event) {
-            return self.empty_event_packet(&event);
-        }
-
-        let page_point = self.to_page_point(&event);
-        let stroke_point = StrokePoint::from_event(&event, page_point.x, page_point.y);
-        let stroke = StrokeBuilder::new(
-            event.page_id.clone(),
-            ToolType::Text,
-            self.current_style.clone(),
-            event.timestamp,
-        )
-        .with_audio_metadata(event.audio_session_id.clone(), event.audio_time_ms)
-        .tap_point(stroke_point)
-        .finish()
-        .expect("text anchor builder contains one point");
-        self.commit_stroke(stroke, event.timestamp)
-    }
-
-    fn handle_lasso_event(&mut self, event: InputEvent) -> RenderPacket {
-        if !Self::accepts_drawing_pointer(&event) {
-            return self.empty_event_packet(&event);
-        }
-
-        let page_point = self.to_page_point(&event);
-        let stroke_point = StrokePoint::from_event(&event, page_point.x, page_point.y);
-
-        match &event.event_type {
-            InputEventType::PointerDown => {
-                let mut builder = StrokeBuilder::new(
-                    event.page_id.clone(),
-                    ToolType::Lasso,
-                    self.current_style.clone(),
-                    event.timestamp,
-                );
-                builder.add_point(stroke_point);
-                let preview = builder.build_preview();
-                self.active_stroke_builder = Some(builder);
-                RenderPacket::from_stroke(&preview, true, self.bump_revision())
-            }
-            InputEventType::PointerMove => {
-                let Some(builder) = self.active_stroke_builder.as_mut() else {
-                    return self.empty_event_packet(&event);
-                };
-                builder.add_point(stroke_point);
-                let preview = builder.build_preview();
-                RenderPacket::from_stroke(&preview, true, self.bump_revision())
-            }
-            InputEventType::PointerUp => {
-                let Some(mut builder) = self.active_stroke_builder.take() else {
-                    return self.empty_event_packet(&event);
-                };
-                builder.add_point(stroke_point);
-                let Some(lasso_stroke) = builder.finish() else {
-                    return self.empty_event_packet(&event);
-                };
-                let lasso = LassoPath {
-                    points: lasso_stroke
-                        .points
-                        .iter()
-                        .map(|point| Point::new(point.x, point.y))
-                        .collect(),
-                };
-                let selected_stroke_ids = self
-                    .current_document
-                    .get_page(&event.page_id)
-                    .map(|page| select_by_lasso(page, &lasso).selected_stroke_ids)
-                    .unwrap_or_default();
-
-                if let Some(page) = self.current_document.get_page_mut(&event.page_id) {
-                    page.selected_stroke_ids = selected_stroke_ids.clone();
-                }
-
-                RenderPacket::selection(
-                    event.page_id,
-                    selected_stroke_ids,
-                    vec![lasso_stroke.stroke_id],
-                    self.bump_revision(),
-                )
             }
             _ => self.empty_event_packet(&event),
         }

@@ -1,3 +1,12 @@
+use std::collections::HashMap;
+
+use super::content_scanner::extract_text_from_content;
+use super::object_parser::{
+    decoded_stream_for_object, is_page_object, page_content_refs, parse_indirect_objects,
+};
+use super::string_decoder::{append_content_text, normalize_extracted_text};
+use super::{PdfPageText, RawPdfObject};
+
 pub fn extract_pdf_text_pages(pdf_bytes: &[u8]) -> Vec<PdfPageText> {
     if !pdf_bytes.starts_with(b"%PDF-") {
         return Vec::new();

@@ -18,15 +18,23 @@ impl PointerState {
             (InputEventType::PointerDown, PointerType::Pen) => {
                 self.active_pen_pointer_id = Some(event.pointer_id);
             }
-            (InputEventType::PointerUp | InputEventType::PointerCancel, PointerType::Pen)
-                if self.active_pen_pointer_id == Some(event.pointer_id) =>
-            {
+            (
+                InputEventType::PointerUp
+                | InputEventType::PointerCancel
+                | InputEventType::PointerLeave,
+                PointerType::Pen,
+            ) if self.active_pen_pointer_id == Some(event.pointer_id) => {
                 self.active_pen_pointer_id = None;
             }
             (InputEventType::PointerDown, PointerType::Touch) => {
                 self.active_touch_pointer_ids.insert(event.pointer_id);
             }
-            (InputEventType::PointerUp | InputEventType::PointerCancel, PointerType::Touch) => {
+            (
+                InputEventType::PointerUp
+                | InputEventType::PointerCancel
+                | InputEventType::PointerLeave,
+                PointerType::Touch,
+            ) => {
                 self.active_touch_pointer_ids.remove(&event.pointer_id);
             }
             _ => {}

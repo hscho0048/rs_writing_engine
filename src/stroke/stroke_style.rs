@@ -93,7 +93,7 @@ impl StrokeStyle {
                     self.width * 1.14,
                 )
             }
-            ToolType::Pen | ToolType::Marker => {
+            ToolType::Pen => {
                 let pressure_factor = pressure_curve(pressure, 0.78, 0.30, 0.78);
                 (
                     pressure_factor * (1.0 - speed_norm * 0.03),

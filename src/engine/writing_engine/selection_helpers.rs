@@ -1,5 +1,10 @@
+use super::WritingEngine;
+use crate::history::command::Command;
+use crate::render::render_packet::RenderPacket;
+use crate::stroke::stroke::Stroke;
+
 impl WritingEngine {
-    fn update_selected_strokes<F>(
+    pub(super) fn update_selected_strokes<F>(
         &mut self,
         page_id: &str,
         timestamp: u64,
@@ -51,10 +56,7 @@ impl WritingEngine {
 
         let updated_strokes: Vec<Stroke> = updates.iter().map(|(_, after)| after.clone()).collect();
 
-        for stroke in &updated_strokes {
-            self.render_cache
-                .upsert(RenderItem::from_stroke(stroke, false));
-        }
+        self.render_cache.upsert_strokes(&updated_strokes);
 
         let mut commands: Vec<Command> = updates
             .into_iter()
@@ -81,7 +83,7 @@ impl WritingEngine {
         )
     }
 
-    fn selection_packet_for_page(&mut self, page_id: &str) -> RenderPacket {
+    pub(super) fn selection_packet_for_page(&mut self, page_id: &str) -> RenderPacket {
         let selected_stroke_ids = self
             .current_document
             .get_page(page_id)
