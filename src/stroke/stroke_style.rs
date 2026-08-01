@@ -69,14 +69,6 @@ impl StrokeStyle {
         }
     }
 
-    pub fn effective_width(&self, pressure: f32) -> f32 {
-        if !self.pressure_enabled {
-            return self.width;
-        }
-        let clamped = pressure.clamp(0.05, 1.0);
-        self.width * pressure_curve(clamped, 0.62, 0.42, 0.72)
-    }
-
     pub fn effective_width_for_point(&self, tool_type: &ToolType, point: &StrokePoint) -> f32 {
         if !self.pressure_enabled && !self.tilt_enabled {
             return self.width.max(0.1);

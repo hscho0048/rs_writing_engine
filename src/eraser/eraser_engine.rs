@@ -1,4 +1,4 @@
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use crate::storage::page_data::PageData;
 use crate::stroke::stroke::Stroke;
 
@@ -16,28 +16,35 @@ impl Default for EraserEngine {
 }
 
 impl EraserEngine {
-    pub fn hit_stroke_ids(&self, page: &PageData, center: Point) -> Vec<String> {
-        page.strokes
-            .iter()
-            .filter(|stroke| stroke_intersects_circle(stroke, center, self.radius))
-            .map(|stroke| stroke.stroke_id.clone())
-            .collect()
-    }
-
-    pub fn hit_strokes<'a>(&self, page: &'a PageData, center: Point) -> Vec<&'a Stroke> {
-        page.strokes
-            .iter()
-            .filter(|stroke| stroke_intersects_circle(stroke, center, self.radius))
-            .collect()
-    }
-
     pub fn hit_strokes_along_path<'a>(
         &self,
         page: &'a PageData,
         centers: &[Point],
     ) -> Vec<&'a Stroke> {
-        page.strokes
-            .iter()
+        if centers.is_empty() {
+            return Vec::new();
+        }
+        // Bounding box of the sweep centers, inflated by the eraser radius. Stroke
+        // bounding boxes are already width-inflated (Stroke::refresh_metrics), so a
+        // stroke that could be hit necessarily overlaps this region — querying the
+        // per-page spatial index for it (#7) avoids scanning every stroke. The exact
+        // per-center test below then filters the candidates precisely.
+        let (mut min_x, mut min_y, mut max_x, mut max_y) =
+            (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for center in centers {
+            min_x = min_x.min(center.x);
+            min_y = min_y.min(center.y);
+            max_x = max_x.max(center.x);
+            max_y = max_y.max(center.y);
+        }
+        let region = Rect::new(
+            min_x - self.radius,
+            min_y - self.radius,
+            (max_x - min_x) + self.radius * 2.0,
+            (max_y - min_y) + self.radius * 2.0,
+        );
+        page.strokes_in_region(&region)
+            .into_iter()
             .filter(|stroke| {
                 centers
                     .iter()

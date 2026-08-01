@@ -4,6 +4,5 @@ pub mod highlighter_tool;
 pub mod lasso_tool;
 pub mod pen_tool;
 pub mod pencil_tool;
-pub mod shape_tool;
 pub mod text_tool;
 pub mod tool_type;

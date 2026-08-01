@@ -196,6 +196,13 @@ impl RenderPacket {
         }
     }
 
+    /// Encode the packet for FFI transport (#9c). Replaces the per-event
+    /// `serde_json` string with bincode's compact binary form (little-endian,
+    /// fixed-width integers). The JS side decodes the same layout.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        bincode::serialize(self).map_err(|error| error.to_string())
+    }
+
     pub(crate) fn merge(&mut self, packet: Self) {
         if packet.full_redraw {
             *self = packet;
@@ -211,5 +218,122 @@ impl RenderPacket {
         }
         self.full_redraw = self.full_redraw || packet.full_redraw;
         self.revision = packet.revision;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stroke::stroke::Stroke;
+    use crate::stroke::stroke_point::StrokePoint;
+    use crate::stroke::stroke_style::StrokeStyle;
+    use crate::tool::tool_type::ToolType;
+
+    // #9c: the bincode transport must round-trip a packet exactly (the JS decoder
+    // mirrors this layout). Covers enums, Option tags (points_start/audio/text),
+    // nested Vec<RenderPoint>, and full_redraw.
+    #[test]
+    fn packet_survives_bincode_round_trip() {
+        let stroke = Stroke::new(
+            "stroke_0000000000000001".to_string(),
+            "page_001".to_string(),
+            ToolType::Pencil,
+            StrokeStyle::pen("#abcdef", 3.5),
+            vec![
+                StrokePoint::new(1.0, 2.0, 1),
+                StrokePoint::new(4.0, 6.0, 2),
+                StrokePoint::new(9.0, 3.0, 3),
+            ],
+            7,
+        );
+
+        let mut packet = RenderPacket::full_page("page_001", std::slice::from_ref(&stroke), 42);
+        // Exercise the Option<usize> tail marker and text/audio Option fields.
+        packet
+            .render_items
+            .push(RenderItem::from_stroke_segment(&stroke, 1, true));
+        packet.render_items[1].text = Some("hi".to_string());
+        packet.render_items[1].audio_time_ms = Some(1234);
+        packet.deleted_stroke_ids.push("stroke_gone".to_string());
+
+        let bytes = packet.to_bytes().expect("encode");
+        let decoded: RenderPacket = bincode::deserialize(&bytes).expect("decode");
+        assert_eq!(packet, decoded);
+    }
+
+    // #6: batching pointer-move samples merges their incremental packets into one —
+    // render items accumulate in order and the latest revision wins, with no full redraw.
+    #[test]
+    fn merge_accumulates_incremental_move_packets() {
+        let stroke = Stroke::new(
+            "stroke_0000000000000001".to_string(),
+            "page_001".to_string(),
+            ToolType::Pen,
+            StrokeStyle::pen("#000000", 2.0),
+            vec![
+                StrokePoint::new(0.0, 0.0, 1),
+                StrokePoint::new(5.0, 5.0, 2),
+                StrokePoint::new(9.0, 2.0, 3),
+            ],
+            1,
+        );
+        let mut merged = RenderPacket::from_stroke_segment(&stroke, 0, true, 1);
+        merged.merge(RenderPacket::from_stroke_segment(&stroke, 1, true, 2));
+        merged.merge(RenderPacket::from_stroke_segment(&stroke, 2, true, 3));
+
+        assert_eq!(merged.render_items.len(), 3);
+        assert_eq!(merged.revision, 3);
+        assert!(!merged.full_redraw);
+    }
+
+    // Prints a deterministic fixture for the JS decoder self-check. Run with
+    // `cargo test emit_bincode_fixture -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn emit_bincode_fixture() {
+        use crate::geometry::Rect;
+        use crate::render::dirty_region::DirtyRegion;
+        use crate::render::render_item::RenderPoint;
+        use crate::render::render_layer::RenderLayerKind;
+        use crate::stroke::stroke_style::BlendMode;
+
+        let packet = RenderPacket {
+            page_id: "p1".to_string(),
+            render_items: vec![RenderItem {
+                stroke_id: "s1".to_string(),
+                tool_type: ToolType::Highlighter,
+                color: "#111".to_string(),
+                width: 2.0,
+                opacity: 1.0,
+                blend_mode: BlendMode::Multiply,
+                points_start: Some(1),
+                render_points: vec![RenderPoint {
+                    x: 1.0,
+                    y: 2.0,
+                    pressure: 0.5,
+                    width: 3.0,
+                    speed: 0.0,
+                    tilt_x: 0.0,
+                    tilt_y: 0.0,
+                    azimuth: 0.0,
+                    altitude: 0.0,
+                    twist: 0.0,
+                }],
+                bounding_box: Rect::new(0.0, 0.0, 10.0, 20.0),
+                is_preview: false,
+                layer: RenderLayerKind::Writing,
+                audio_time_ms: None,
+                audio_session_id: None,
+                text: Some("t".to_string()),
+            }],
+            dirty_regions: vec![DirtyRegion::new(Rect::new(1.0, 1.0, 1.0, 1.0))],
+            deleted_stroke_ids: vec!["d1".to_string()],
+            selected_stroke_ids: vec!["sel1".to_string()],
+            full_redraw: true,
+            revision: 9,
+        };
+        let bytes = packet.to_bytes().expect("encode");
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        println!("BINCODE_FIXTURE_HEX={hex}");
     }
 }

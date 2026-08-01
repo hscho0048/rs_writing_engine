@@ -110,8 +110,6 @@ impl WritingEngine {
             } = command
             {
                 page_mut.replace_stroke(&original.stroke_id, replacements.clone());
-                self.render_cache.remove(&original.stroke_id);
-                self.render_cache.upsert_strokes(replacements);
             }
         }
 
@@ -121,7 +119,6 @@ impl WritingEngine {
             Command::Batch { commands }
         };
         self.undo_redo_manager.record(command.clone());
-        self.operation_log.push(command, event.timestamp);
 
         RenderPacket::replacement(
             event.page_id,
@@ -165,7 +162,6 @@ impl WritingEngine {
             })
             .collect();
         page_mut.remove_strokes_by_ids(&deleted_ids);
-        self.render_cache.remove_strokes(&deleted_ids);
 
         let command = Command::DeleteStroke {
             page_id: event.page_id.clone(),
@@ -173,7 +169,6 @@ impl WritingEngine {
             indices,
         };
         self.undo_redo_manager.record(command.clone());
-        self.operation_log.push(command, event.timestamp);
 
         RenderPacket::deletion(
             event.page_id,

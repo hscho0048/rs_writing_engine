@@ -4,6 +4,8 @@ use crate::input::input_event::{InputEvent, InputEventType};
 use crate::render::render_packet::RenderPacket;
 use crate::selection::lasso_selection::LassoPath;
 use crate::selection::selection_engine::select_by_lasso;
+use crate::shape::shape_fit::{fit_shape, rectangle_outline_points};
+use crate::shape::shape_model::ShapeType;
 use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::stroke::stroke_point::StrokePoint;
 use crate::tool::tool_type::ToolType;
@@ -48,7 +50,26 @@ impl WritingEngine {
                     return self.empty_event_packet(&event);
                 };
                 builder.add_point(stroke_point);
-                let Some(stroke) = builder.finish_line() else {
+                // #7: classify the raw gesture (before finish_line consumes the
+                // builder) so a confidently hand-drawn rectangle normalizes into a
+                // clean outline instead of the tool's default first->last straight
+                // line. Anything that doesn't clearly read as a rectangle keeps the
+                // existing straight-line behavior unchanged — this only ever adds a
+                // new outcome, never removes the old one. Conservative confidence
+                // gate (0.82) is fixed: there is no stored preference or engine-state
+                // field wiring it up to be configured (see former ShapeToolOptions).
+                const SHAPE_CONFIDENCE_THRESHOLD: f32 = 0.82;
+                let normalized_rectangle = fit_shape(builder.points())
+                    .filter(|model| {
+                        model.shape_type == ShapeType::Rectangle
+                            && model.confidence >= SHAPE_CONFIDENCE_THRESHOLD
+                    })
+                    .map(|model| rectangle_outline_points(model.bounding_box, event.timestamp));
+                let stroke = match normalized_rectangle {
+                    Some(points) => builder.finish_shape(points),
+                    None => builder.finish_line(),
+                };
+                let Some(stroke) = stroke else {
                     return self.empty_event_packet(&event);
                 };
                 self.commit_stroke(stroke, event.timestamp)

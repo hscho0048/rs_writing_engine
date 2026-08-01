@@ -55,7 +55,7 @@ fn pen_preview_moves_emit_only_the_changed_tail() {
         2,
     ));
     assert_eq!(move_packet.render_items[0].points_start, Some(1));
-    assert_eq!(move_packet.render_items[0].points.len(), 1);
+    assert_eq!(move_packet.render_items[0].render_points.len(), 1);
 }
 
 #[test]
@@ -267,7 +267,6 @@ fn render_points_include_pressure_tilt_and_effective_width() {
     ));
 
     let item = &packet.render_items[0];
-    assert_eq!(item.render_points.len(), item.points.len());
     assert!(item.render_points[0].width < item.render_points[1].width);
     assert_eq!(item.render_points[0].tilt_x, 25.0);
 }

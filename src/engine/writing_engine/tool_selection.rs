@@ -1,7 +1,6 @@
-use super::WritingEngine;
+﻿use super::WritingEngine;
 use crate::geometry::{Point, Rect};
 use crate::history::command::Command;
-use crate::render::render_item::RenderItem;
 use crate::render::render_packet::RenderPacket;
 use crate::selection::selection_transform::{scale_stroke, translate_stroke};
 use crate::stroke::stroke::{next_stroke_id, Stroke};
@@ -137,7 +136,7 @@ impl WritingEngine {
             .collect()
     }
 
-    pub fn delete_selection(&mut self, page_id: &str, timestamp: u64) -> RenderPacket {
+    pub fn delete_selection(&mut self, page_id: &str, _timestamp: u64) -> RenderPacket {
         let Some(page) = self.current_document.get_page_mut(page_id) else {
             return self.empty_packet(page_id.to_string());
         };
@@ -176,7 +175,6 @@ impl WritingEngine {
         let dirty_rects: Vec<Rect> = deleted.iter().map(|stroke| stroke.bounding_box).collect();
         page.remove_strokes_by_ids(&deleted_ids);
         page.selected_stroke_ids.clear();
-        self.render_cache.remove_strokes(&deleted_ids);
 
         let command = Command::DeleteStroke {
             page_id: page_id.to_string(),
@@ -184,7 +182,6 @@ impl WritingEngine {
             indices,
         };
         self.undo_redo_manager.record(command.clone());
-        self.operation_log.push(command, timestamp);
 
         RenderPacket::deletion(
             page_id.to_string(),
@@ -226,8 +223,6 @@ impl WritingEngine {
             .collect();
         for stroke in &pasted {
             page.add_stroke(stroke.clone());
-            self.render_cache
-                .upsert(RenderItem::from_stroke(stroke, false));
         }
         page.selected_stroke_ids = selected_stroke_ids.clone();
 
@@ -245,7 +240,6 @@ impl WritingEngine {
             Command::Batch { commands }
         };
         self.undo_redo_manager.record(command.clone());
-        self.operation_log.push(command, timestamp);
 
         let mut packet =
             RenderPacket::from_strokes(page_id.to_string(), &pasted, false, self.bump_revision());

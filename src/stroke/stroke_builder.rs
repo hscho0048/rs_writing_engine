@@ -62,7 +62,7 @@ impl StrokeBuilder {
         if let Some(last) = self.points.last() {
             let dx = last.x - point.x;
             let dy = last.y - point.y;
-            if (dx * dx + dy * dy).sqrt() < 0.1 {
+            if dx * dx + dy * dy < 0.01 {
                 return;
             }
         }
@@ -87,6 +87,13 @@ impl StrokeBuilder {
 
     pub fn point_count(&self) -> usize {
         self.points.len()
+    }
+
+    /// The raw captured points (pre-smoothing, pre-line-collapse). #7:
+    /// lets a caller (the shape tool) classify the gesture before deciding
+    /// how to consume the builder.
+    pub fn points(&self) -> &[StrokePoint] {
+        &self.points
     }
 
     pub fn build_preview(&self) -> Stroke {
@@ -175,6 +182,25 @@ impl StrokeBuilder {
         Some(self.apply_audio_metadata(stroke))
     }
 
+    /// #7: like `finish_line`, but consumes an explicit, already-classified point
+    /// list (e.g. a normalized rectangle outline) instead of collapsing to the
+    /// first/last captured point. `None` for an empty list, mirroring
+    /// `finish`/`finish_line`'s "nothing captured" behavior.
+    pub fn finish_shape(self, points: Vec<StrokePoint>) -> Option<Stroke> {
+        if points.is_empty() {
+            return None;
+        }
+        let stroke = Stroke::new(
+            self.stroke_id.clone(),
+            self.page_id.clone(),
+            self.tool_type.clone(),
+            self.style.clone(),
+            points,
+            self.created_at,
+        );
+        Some(self.apply_audio_metadata(stroke))
+    }
+
     fn line_points(&self) -> Option<Vec<StrokePoint>> {
         let first = self.points.first()?.clone();
         let last = self.points.last().cloned().unwrap_or_else(|| first.clone());
@@ -224,6 +250,19 @@ impl StrokeBuilder {
     }
 }
 
+/// #7: point-to-chord distance, used by shape::shape_fit's line-fit scoring.
+pub(crate) fn perpendicular_distance(point: &StrokePoint, a: &StrokePoint, b: &StrokePoint) -> f32 {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < f32::EPSILON {
+        let ddx = point.x - a.x;
+        let ddy = point.y - a.y;
+        return (ddx * ddx + ddy * ddy).sqrt();
+    }
+    (dx * (point.y - a.y) - dy * (point.x - a.x)).abs() / length
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +300,41 @@ mod tests {
         assert_eq!(delta.points.len(), 1);
         assert_eq!(delta.points[0].x, 8.0);
         assert!(builder.build_preview_delta().is_none());
+    }
+
+    // R4: dx*dx+dy*dy < 0.01 must reject/accept exactly what (dx*dx+dy*dy).sqrt() < 0.1
+    // did, for the same inputs, since sqrt is monotonic and 0.1^2 == 0.01.
+    #[test]
+    fn add_point_dedup_matches_the_old_sqrt_threshold() {
+        let mut builder = StrokeBuilder::new(
+            "page_001",
+            ToolType::Ballpoint,
+            StrokeStyle::pen("#111", 4.0),
+            1,
+        );
+        builder.add_point(StrokePoint::new(0.0, 0.0, 0));
+        // distance ~0.099 < 0.1 (old sqrt threshold) -> still dropped.
+        builder.add_point(StrokePoint::new(0.099, 0.0, 1));
+        assert_eq!(builder.point_count(), 1, "point within the old sqrt threshold is still deduped");
+        // distance ~0.11 > 0.1 -> still kept.
+        builder.add_point(StrokePoint::new(0.11, 0.0, 2));
+        assert_eq!(builder.point_count(), 2, "point past the old sqrt threshold is still kept");
+    }
+
+    // finish_line already returns just [first, last] or a single point, so it
+    // was never subject to simplification and stays that way.
+    #[test]
+    fn finish_line_is_not_simplified() {
+        let mut builder = StrokeBuilder::new(
+            "page_001",
+            ToolType::Ballpoint,
+            StrokeStyle::pen("#111", 4.0),
+            1,
+        );
+        builder.add_point(StrokePoint::new(0.0, 0.0, 0));
+        builder.add_point(StrokePoint::new(5.0, 0.0, 1));
+        builder.add_point(StrokePoint::new(10.0, 0.0, 2));
+        let stroke = builder.finish_line().expect("line stroke");
+        assert_eq!(stroke.points.len(), 2);
     }
 }

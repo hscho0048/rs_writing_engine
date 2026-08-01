@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::Rect;
+use crate::render::render_item::TessellationCache;
 use crate::tool::tool_type::ToolType;
 
 use super::stroke_metrics;
@@ -63,6 +64,10 @@ pub struct Stroke {
     /// documents saved before text support unchanged (they load as `None`).
     #[serde(default)]
     pub text: Option<String>,
+    /// Cached tessellation (see `TessellationCache`). Derived data — never
+    /// serialized, ignored in equality, and rebuilt lazily on render.
+    #[serde(skip)]
+    pub tessellation: TessellationCache,
 }
 
 impl Stroke {
@@ -88,12 +93,15 @@ impl Stroke {
             audio_session_id: None,
             owner_id: None,
             text: None,
+            tessellation: TessellationCache::default(),
         }
     }
 
     pub fn refresh_metrics(&mut self) {
         self.bounding_box =
             stroke_metrics::bounding_box(&self.points).inflate(self.style.width * 0.8);
+        // Geometry/width changed, so the cached tessellation is now stale.
+        self.tessellation.invalidate();
     }
 
     pub fn is_empty(&self) -> bool {

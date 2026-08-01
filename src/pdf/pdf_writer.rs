@@ -44,11 +44,20 @@ pub fn export_document_to_pdf(
     options: &PdfExportOptions,
     ocr_entries: &[HandwritingIndexEntry],
 ) -> Result<Vec<u8>, PdfExportError> {
-    let pages: Vec<&PageData> = document
+    let mut pages: Vec<&PageData> = document
         .pages
         .iter()
         .filter(|page| !page.is_deleted)
         .collect();
+    // Page-range export: keep only the selected 1-based visible page numbers.
+    if let Some(selected) = &options.pages {
+        pages = pages
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| selected.contains(&((index + 1) as u32)))
+            .map(|(_, page)| page)
+            .collect();
+    }
     if pages.is_empty() {
         return Err(PdfExportError::EmptyDocument);
     }
@@ -128,6 +137,9 @@ fn build_page_content(
 
     if options.include_background {
         append_background(&mut content, page);
+        if let Some(template) = &options.template {
+            append_template(&mut content, page, template);
+        }
     }
 
     for stroke in &page.strokes {
@@ -168,6 +180,78 @@ fn append_background(content: &mut String, page: &PageData) {
         pdf_number(page.width),
         pdf_number(page.height)
     ));
+}
+
+/// Draw the frontend page template (grid / lined / eng) as faint vector lines,
+/// mirroring `paintAiCapturePageBackground` so a PDF export of a plain note keeps
+/// its ruling instead of coming out with strokes on blank white. PDF space is
+/// y-up (origin bottom-left), so top-anchored rules are flipped via `page.height`.
+/// Unknown ids (including a PDF-backed doc's `pdf`) draw nothing.
+fn append_template(content: &mut String, page: &PageData, template: &str) {
+    let (w, h) = (page.width, page.height);
+    match template {
+        "grid" | "dark" | "eng" => {
+            content.push_str("q\n0.82 0.85 0.88 RG\n0.5 w\n");
+            let mut x = 0.0_f32;
+            while x <= w {
+                content.push_str(&format!(
+                    "{} 0 m {} {} l S\n",
+                    pdf_number(x),
+                    pdf_number(x),
+                    pdf_number(h)
+                ));
+                x += 20.0;
+            }
+            let mut y = 0.0_f32;
+            while y <= h {
+                content.push_str(&format!(
+                    "0 {} m {} {} l S\n",
+                    pdf_number(y),
+                    pdf_number(w),
+                    pdf_number(y)
+                ));
+                y += 20.0;
+            }
+            content.push_str("Q\n");
+        }
+        "lined" => {
+            content.push_str("q\n0.85 0.87 0.9 RG\n0.5 w\n");
+            let mut top = 44.0_f32;
+            while top <= h {
+                let y = h - top;
+                content.push_str(&format!(
+                    "{} {} m {} {} l S\n",
+                    pdf_number(44.0),
+                    pdf_number(y),
+                    pdf_number(w),
+                    pdf_number(y)
+                ));
+                top += 28.0;
+            }
+            content.push_str("Q\n");
+            content.push_str(&format!(
+                "q\n0.9 0.62 0.62 RG\n0.5 w\n{} 0 m {} {} l S\nQ\n",
+                pdf_number(52.0),
+                pdf_number(52.0),
+                pdf_number(h)
+            ));
+        }
+        _ => {}
+    }
+    if template == "eng" {
+        let bottom = h * 0.04;
+        content.push_str(&format!(
+            "q\n0.5 0.65 0.85 RG\n0.9 w\n{} {} m {} {} l S\n{} {} m {} {} l S\nQ\n",
+            pdf_number(44.0),
+            pdf_number(bottom),
+            pdf_number(44.0),
+            pdf_number(h * 0.97),
+            pdf_number(44.0),
+            pdf_number(bottom),
+            pdf_number(w * 0.97),
+            pdf_number(bottom)
+        ));
+    }
 }
 
 fn append_stroke(
@@ -397,6 +481,28 @@ mod tests {
             export_document_to_pdf(&document, &PdfExportOptions::default(), &[]),
             Err(PdfExportError::EmptyDocument)
         );
+    }
+
+    #[test]
+    fn template_draws_lines_only_for_known_ids() {
+        let document = DocumentData::new("doc", "Grid", 720.0, 960.0);
+        let page = &document.pages[0];
+
+        let mut grid = String::new();
+        append_template(&mut grid, page, "grid");
+        assert!(
+            grid.contains(" m ") && grid.contains(" l S") && grid.contains("RG"),
+            "grid draws stroked lines: {grid}"
+        );
+
+        let mut lined = String::new();
+        append_template(&mut lined, page, "lined");
+        assert!(lined.contains(" l S"), "lined draws rules");
+
+        // A PDF-backed doc (`pdf`) or a blank note draws no template.
+        let mut blank = String::new();
+        append_template(&mut blank, page, "pdf");
+        assert!(blank.is_empty(), "unknown template draws nothing");
     }
 
     #[test]

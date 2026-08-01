@@ -109,3 +109,6 @@ $RECYCLE.BIN/
 
 # Repository policy: do not accidentally add CI workflows from local experiments.
 /.github/workflows/
+
+# Local trash staging (files moved here instead of deletion)
+**/_to_delete/

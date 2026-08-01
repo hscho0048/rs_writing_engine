@@ -13,17 +13,20 @@ pub fn stroke_intersects_circle(stroke: &Stroke, center: Point, radius: f32) -> 
         return false;
     }
 
-    stroke
-        .points
-        .iter()
-        .any(|point| Point::new(point.x, point.y).distance_to(center) <= effective_radius)
-        || stroke.points.windows(2).any(|pair| {
+    // For multi-point strokes every point is a segment endpoint and
+    // segment_distance_to_point clamps to the endpoints, so the segment pass alone
+    // covers all points — the separate O(points) scan is only needed for a lone point.
+    match stroke.points.as_slice() {
+        [] => false,
+        [only] => Point::new(only.x, only.y).distance_to(center) <= effective_radius,
+        _ => stroke.points.windows(2).any(|pair| {
             segment_distance_to_point(
                 Point::new(pair[0].x, pair[0].y),
                 Point::new(pair[1].x, pair[1].y),
                 center,
             ) <= effective_radius
-        })
+        }),
+    }
 }
 
 pub fn point_hits_eraser(point: Point, center: Point, radius: f32) -> bool {

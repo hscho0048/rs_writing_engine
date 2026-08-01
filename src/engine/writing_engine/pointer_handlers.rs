@@ -74,9 +74,10 @@ impl WritingEngine {
         }
 
         let packet = match &event.event_type {
-            InputEventType::PointerHover => self.handle_hover(event),
+            // Hover produces no feedback engine-side (any hover cursor is the
+            // shell's job); acknowledge with an empty packet.
+            InputEventType::PointerHover => self.empty_event_packet(&event),
             InputEventType::PointerLeave | InputEventType::PointerCancel => {
-                self.hover_state.clear();
                 self.active_stroke_builder = None;
                 self.active_eraser_positions.remove(&event.pointer_id);
                 self.empty_current_page_packet()
@@ -160,16 +161,6 @@ impl WritingEngine {
         export_document_to_pdf(&self.current_document, &options, &self.search_index.entries)
     }
 
-    fn handle_hover(&mut self, event: InputEvent) -> RenderPacket {
-        let page_point = self.to_page_point(&event);
-        self.hover_state.pointer_id = Some(event.pointer_id);
-        self.hover_state.page_id = Some(event.page_id.clone());
-        self.hover_state.position = Some(page_point);
-        self.hover_state.tool_type = Some(self.current_tool.clone());
-        self.hover_state.radius = self.current_style.width / 2.0;
-        self.empty_event_packet(&event)
-    }
-
     fn handle_writing_event(&mut self, event: InputEvent) -> RenderPacket {
         if !Self::accepts_drawing_pointer(&event) {
             return self.empty_event_packet(&event);
@@ -198,6 +189,12 @@ impl WritingEngine {
                     return self.empty_event_packet(&event);
                 };
                 builder.add_point(stroke_point);
+                if event.suppress_preview {
+                    // The shell won't render this frame: record the point but
+                    // leave the preview bookkeeping untouched so nothing the
+                    // screen never saw is marked as emitted.
+                    return self.empty_event_packet(&event);
+                }
                 let Some(preview_delta) = builder.build_preview_delta() else {
                     return self.empty_event_packet(&event);
                 };

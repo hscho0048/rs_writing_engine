@@ -1,10 +1,7 @@
 use super::WritingEngine;
 use crate::geometry::Rect;
-use crate::history::operation_log::OperationLog;
 use crate::history::undo_redo_manager::UndoRedoManager;
-use crate::input::hover_state::HoverState;
 use crate::input::pointer_state::PointerState;
-use crate::render::render_cache::RenderCache;
 use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::SearchIndex;
 use crate::storage::document_data::DocumentData;
@@ -44,11 +41,8 @@ impl WritingEngine {
             current_style: StrokeStyle::default(),
             active_stroke_builder: None,
             active_eraser_positions: std::collections::HashMap::new(),
-            hover_state: HoverState::default(),
             undo_redo_manager: UndoRedoManager::default(),
-            operation_log: OperationLog::default(),
             viewport: Viewport::default(),
-            render_cache: RenderCache::default(),
             search_index,
             pointer_state: PointerState::default(),
             revision: 0,

@@ -6,12 +6,7 @@ use crate::geometry::Rect;
 #[serde(rename_all = "snake_case")]
 pub enum ShapeType {
     Line,
-    Circle,
-    Ellipse,
     Rectangle,
-    Triangle,
-    Arrow,
-    Polygon,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

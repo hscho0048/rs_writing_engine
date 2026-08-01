@@ -32,10 +32,10 @@ impl WritingEngine {
         let Some(page) = self.current_document.get_page(page_id) else {
             return self.empty_current_page_packet();
         };
-        let strokes = page.strokes.clone();
         self.current_page_id = page_id.to_string();
-        let revision = self.bump_revision();
-        RenderPacket::full_page(page_id.to_string(), &strokes, revision)
+        self.revision = self.revision.saturating_add(1);
+        let revision = self.revision;
+        RenderPacket::full_page(page_id.to_string(), &page.strokes, revision)
     }
 
     pub fn soft_delete_page(&mut self, page_id: &str) -> bool {
@@ -146,9 +146,9 @@ impl WritingEngine {
             return self.empty_current_page_packet();
         };
         let page_id = self.current_page_id.clone();
-        let strokes = page.strokes.clone();
-        let revision = self.bump_revision();
-        RenderPacket::full_page(page_id, &strokes, revision)
+        self.revision = self.revision.saturating_add(1);
+        let revision = self.revision;
+        RenderPacket::full_page(page_id, &page.strokes, revision)
     }
 
     /// Renders an arbitrary page WITHOUT changing the current page. Use this for
@@ -161,8 +161,8 @@ impl WritingEngine {
             // the current page's identity into another page's render slot.
             return self.empty_packet(page_id.to_string());
         };
-        let strokes = page.strokes.clone();
-        let revision = self.bump_revision();
-        RenderPacket::full_page(page_id.to_string(), &strokes, revision)
+        self.revision = self.revision.saturating_add(1);
+        let revision = self.revision;
+        RenderPacket::full_page(page_id.to_string(), &page.strokes, revision)
     }
 }

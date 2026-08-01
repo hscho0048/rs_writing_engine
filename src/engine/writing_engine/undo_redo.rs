@@ -1,7 +1,6 @@
-use super::WritingEngine;
+﻿use super::WritingEngine;
 use crate::geometry::Rect;
 use crate::history::command::Command;
-use crate::render::render_item::RenderItem;
 use crate::render::render_packet::RenderPacket;
 use crate::stroke::stroke::Stroke;
 
@@ -22,7 +21,6 @@ impl WritingEngine {
                     page.selected_stroke_ids
                         .retain(|stroke_id| stroke_id != &stroke.stroke_id);
                 }
-                self.render_cache.remove(&stroke.stroke_id);
                 RenderPacket::deletion(
                     page_id.clone(),
                     vec![stroke.stroke_id.clone()],
@@ -87,7 +85,6 @@ impl WritingEngine {
                 page.insert_stroke_at(index, stroke);
             }
         }
-        self.render_cache.upsert_strokes(strokes);
         RenderPacket::from_strokes(page_id.to_string(), strokes, false, self.bump_revision())
     }
 
@@ -117,9 +114,6 @@ impl WritingEngine {
                 None => page.add_stroke(original.clone()),
             }
         }
-        self.render_cache.remove_strokes(&replacement_ids);
-        self.render_cache
-            .upsert(RenderItem::from_stroke(original, false));
         RenderPacket::replacement(
             page_id.to_string(),
             replacement_ids,
@@ -141,9 +135,6 @@ impl WritingEngine {
         } else {
             Vec::new()
         };
-        self.render_cache.remove(&removed.stroke_id);
-        self.render_cache
-            .upsert(RenderItem::from_stroke(replacement, false));
         RenderPacket::updates(
             page_id.to_string(),
             std::slice::from_ref(replacement),
@@ -167,8 +158,6 @@ impl WritingEngine {
                 if let Some(page) = self.current_document.get_page_mut(page_id) {
                     page.add_stroke(stroke.clone());
                 }
-                self.render_cache
-                    .upsert(RenderItem::from_stroke(stroke, false));
                 RenderPacket::from_stroke(stroke, false, self.bump_revision())
             }
             Command::DeleteStroke {
@@ -185,7 +174,6 @@ impl WritingEngine {
                 if let Some(page) = self.current_document.get_page_mut(page_id) {
                     page.remove_strokes_by_ids(&ids);
                 }
-                self.render_cache.remove_strokes(&ids);
                 RenderPacket::deletion(page_id.clone(), ids, rects, self.bump_revision())
             }
             Command::ReplaceStroke {
@@ -198,8 +186,6 @@ impl WritingEngine {
                 if let Some(page) = self.current_document.get_page_mut(page_id) {
                     page.replace_stroke(&original.stroke_id, replacements.clone());
                 }
-                self.render_cache.remove(&original.stroke_id);
-                self.render_cache.upsert_strokes(replacements);
                 RenderPacket::replacement(
                     page_id.clone(),
                     vec![original.stroke_id.clone()],

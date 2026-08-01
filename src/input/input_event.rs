@@ -83,6 +83,14 @@ pub struct InputEvent {
     pub temporary_tool_type: Option<ToolType>,
     #[serde(default)]
     pub temporary_tool_width: Option<f32>,
+    /// Set by platform shells that throttle preview emission (the Windows
+    /// overlay's ~16ms render gate): the engine records the point but skips
+    /// building the preview delta, leaving the emitted-point bookkeeping
+    /// untouched — so the next unsuppressed move's delta carries every point
+    /// since the last packet that actually reached the screen. Writing tools
+    /// only; other handlers ignore it.
+    #[serde(default)]
+    pub suppress_preview: bool,
     pub is_primary: bool,
     /// Offset into the active audio recording (ms since recording start) when
     /// this event happened. Only set while the frontend is recording audio.
@@ -139,6 +147,7 @@ impl InputEvent {
             eraser_mode: EraserMode::Partial,
             temporary_tool_type: None,
             temporary_tool_width: None,
+            suppress_preview: false,
             is_primary: true,
             audio_time_ms: None,
             audio_session_id: None,

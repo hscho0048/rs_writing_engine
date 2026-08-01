@@ -361,34 +361,9 @@ fn delete_stroke_without_indices_deserializes_for_old_logs() {
 }
 
 #[test]
-fn operation_log_drains_oldest_beyond_cap() {
-    // MAX_OPERATIONS is 2000; push past it and confirm the oldest are dropped
-    // while the newest are retained.
-    let mut log = OperationLog::default();
-    for index in 0..2050u64 {
-        log.push(
-            Command::AddPage {
-                page_id: format!("page_{index}"),
-            },
-            index,
-        );
-    }
-    assert_eq!(log.operations.len(), 2000, "log must stay bounded");
-
-    match &log.operations.first().unwrap().command {
-        Command::AddPage { page_id } => assert_eq!(page_id, "page_50"),
-        other => panic!("unexpected oldest command {other:?}"),
-    }
-    match &log.operations.last().unwrap().command {
-        Command::AddPage { page_id } => assert_eq!(page_id, "page_2049"),
-        other => panic!("unexpected newest command {other:?}"),
-    }
-}
-
-#[test]
 fn document_persistence_is_independent_of_operation_log() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-    // Draw a stroke: this both persists content and pushes an operation_log entry.
+    // Draw a stroke: this persists content in the document.
     engine.handle_pointer_event(event(
         InputEventType::PointerDown,
         PointerType::Pen,

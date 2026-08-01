@@ -130,6 +130,25 @@ impl WorkspaceEngine {
         Ok(engine.handle_pointer_event(event))
     }
 
+    /// Process a batch of pointer events in order, merging their packets into one
+    /// (#6). Lets the frontend drain its coalesced pointer-move FIFO with a single
+    /// IPC round-trip instead of one per sample. An empty batch yields an empty
+    /// packet.
+    pub fn handle_pointer_events(
+        &mut self,
+        events: Vec<InputEvent>,
+    ) -> Result<RenderPacket, WorkspaceError> {
+        let mut merged: Option<RenderPacket> = None;
+        for event in events {
+            let packet = self.handle_pointer_event(event)?;
+            match merged.as_mut() {
+                Some(accumulated) => accumulated.merge(packet),
+                None => merged = Some(packet),
+            }
+        }
+        Ok(merged.unwrap_or_else(|| RenderPacket::empty(String::new(), 0)))
+    }
+
     pub fn add_page(
         &mut self,
         document_id: &str,

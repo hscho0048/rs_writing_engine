@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::geometry::Rect;
 use crate::pdf::pdf_annotation::AnnotationData;
+use crate::storage::spatial_index::SpatialIndex;
 use crate::stroke::stroke::Stroke;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,6 +27,10 @@ pub struct PageData {
     pub annotations: Vec<AnnotationData>,
     pub selected_stroke_ids: Vec<String>,
     pub is_deleted: bool,
+    /// Per-page spatial grid over stroke bounding boxes (#7/#8). Derived data:
+    /// never serialized, ignored in equality, rebuilt lazily after edits.
+    #[serde(skip)]
+    spatial_index: SpatialIndex,
 }
 
 impl PageData {
@@ -43,11 +48,13 @@ impl PageData {
             annotations: Vec::new(),
             selected_stroke_ids: Vec::new(),
             is_deleted: false,
+            spatial_index: SpatialIndex::default(),
         }
     }
 
     pub fn add_stroke(&mut self, stroke: Stroke) {
         self.strokes.push(stroke);
+        self.spatial_index.invalidate();
     }
 
     /// Inserts a stroke at `index`, clamped to the current length. Used by undo to
@@ -55,6 +62,7 @@ impl PageData {
     pub fn insert_stroke_at(&mut self, index: usize, stroke: Stroke) {
         let index = index.min(self.strokes.len());
         self.strokes.insert(index, stroke);
+        self.spatial_index.invalidate();
     }
 
     pub fn remove_stroke(&mut self, stroke_id: &str) -> Option<Stroke> {
@@ -62,6 +70,7 @@ impl PageData {
             .strokes
             .iter()
             .position(|stroke| stroke.stroke_id == stroke_id)?;
+        self.spatial_index.invalidate();
         Some(self.strokes.remove(index))
     }
 
@@ -84,6 +93,7 @@ impl PageData {
         for (offset, replacement) in replacements.into_iter().enumerate() {
             self.strokes.insert(index + offset, replacement);
         }
+        self.spatial_index.invalidate();
         Some(original)
     }
 
@@ -91,6 +101,17 @@ impl PageData {
         self.strokes
             .iter()
             .filter(|stroke| stroke.bounding_box.intersects(rect))
+            .collect()
+    }
+
+    /// Strokes near `region` via the per-page spatial grid (#7/#8), in z-order.
+    /// A coarse superset (cell-level) of the strokes whose bounding box overlaps
+    /// `region` — callers still apply their exact geometry test to the result.
+    pub fn strokes_in_region(&self, region: &Rect) -> Vec<&Stroke> {
+        self.spatial_index
+            .candidates(region, &self.strokes)
+            .into_iter()
+            .map(|index| &self.strokes[index])
             .collect()
     }
 }

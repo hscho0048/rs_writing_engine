@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use writing_engine::geometry::Rect;
 use writing_engine::history::command::Command;
-use writing_engine::history::operation_log::OperationLog;
 use writing_engine::input::pointer_state::PointerState;
 use writing_engine::input::touch_blocker::{InputDisposition, TouchBlocker};
 use writing_engine::render::render_layer::RenderLayerKind;
@@ -68,6 +67,55 @@ fn pressure_event(
     event.tilt_x = Some(25.0);
     event.tilt_y = Some(8.0);
     event
+}
+
+#[test]
+fn suppressed_preview_moves_are_recovered_by_the_next_emitted_delta() {
+    // A platform shell may throttle preview emission (suppress_preview=true for
+    // moves it will not render). Those points must still land in the stroke AND
+    // reappear in the next unsuppressed delta — never silently vanish from the
+    // wet preview until commit.
+    let mut engine = WritingEngine::new("document_001", "Untitled", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Ballpoint);
+    engine.handle_pointer_event(event(InputEventType::PointerDown, PointerType::Pen, 10.0, 10.0, 0));
+
+    for (index, x) in [20.0f32, 30.0, 40.0].iter().enumerate() {
+        let mut move_event = event(
+            InputEventType::PointerMove,
+            PointerType::Pen,
+            *x,
+            10.0,
+            (index as u64 + 1) * 8,
+        );
+        move_event.suppress_preview = true;
+        let packet = engine.handle_pointer_event(move_event);
+        assert!(
+            packet.render_items.is_empty(),
+            "suppressed move must not build a preview delta"
+        );
+    }
+
+    let packet = engine.handle_pointer_event(event(
+        InputEventType::PointerMove,
+        PointerType::Pen,
+        50.0,
+        10.0,
+        40,
+    ));
+    let item = &packet.render_items[0];
+    // Down emitted point #1; the next emitted delta must carry the three
+    // suppressed points plus the new one, starting right after the down point.
+    assert_eq!(item.points_start, Some(1));
+    assert_eq!(item.render_points.len(), 4);
+
+    let commit = engine.handle_pointer_event(event(
+        InputEventType::PointerUp,
+        PointerType::Pen,
+        60.0,
+        10.0,
+        48,
+    ));
+    assert_eq!(commit.render_items[0].render_points.len(), 6);
 }
 
 #[allow(clippy::too_many_arguments)]

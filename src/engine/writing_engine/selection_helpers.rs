@@ -56,8 +56,6 @@ impl WritingEngine {
 
         let updated_strokes: Vec<Stroke> = updates.iter().map(|(_, after)| after.clone()).collect();
 
-        self.render_cache.upsert_strokes(&updated_strokes);
-
         let mut commands: Vec<Command> = updates
             .into_iter()
             .map(|(before, after)| Command::UpdateStroke {
@@ -72,7 +70,6 @@ impl WritingEngine {
             Command::Batch { commands }
         };
         self.undo_redo_manager.record(command.clone());
-        self.operation_log.push(command, timestamp);
 
         RenderPacket::updates(
             page_id.to_string(),

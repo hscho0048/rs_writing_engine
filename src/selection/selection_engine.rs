@@ -13,9 +13,13 @@ pub struct SelectionState {
 
 pub fn select_by_lasso(page: &PageData, lasso: &LassoPath) -> SelectionState {
     let lasso_bounds = lasso.bounding_box();
+    // Reuse the per-page spatial index (#8): gather strokes near the lasso bounds
+    // instead of scanning every stroke, then keep the existing exact bbox + lasso
+    // hit test on that subset (the index is a coarse superset, so the result is
+    // identical to the full scan, in the same z-order).
     let selected_stroke_ids = page
-        .strokes
-        .iter()
+        .strokes_in_region(&lasso_bounds)
+        .into_iter()
         .filter(|stroke| {
             stroke.bounding_box.intersects(&lasso_bounds) && stroke_hits_lasso(stroke, lasso)
         })
