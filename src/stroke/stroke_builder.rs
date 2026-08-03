@@ -7,6 +7,12 @@ use super::stroke_point::StrokePoint;
 use super::stroke_smoothing;
 use super::stroke_style::StrokeStyle;
 
+/// Box-average radius applied at smoothing_level 1.0. The level maps onto
+/// 0..=MAX_SMOOTHING_RADIUS continuously (see `smoothing_radius`), so the
+/// Settings smoothing slider has a visible effect across its whole range.
+/// frontend/screens/editor/editor-prediction.js mirrors this constant.
+const MAX_SMOOTHING_RADIUS: usize = 4;
+
 #[derive(Clone, Debug)]
 pub struct StrokeBuilder {
     stroke_id: String,
@@ -218,14 +224,14 @@ impl StrokeBuilder {
         stroke_smoothing::moving_average(&self.points, self.smoothing_radius())
     }
 
+    // Scales continuously with the level instead of the old three bands
+    // (>=0.95 -> 2, >=0.85 -> 1, else 0), which collapsed the whole 0-100
+    // Settings slider into three outcomes regardless of what the frontend sent.
+    // The level is clamped because it arrives over the set_tool_style IPC
+    // boundary; a NaN level casts to 0, i.e. no smoothing.
     fn smoothing_radius(&self) -> usize {
-        if self.style.smoothing_level >= 0.95 {
-            2
-        } else if self.style.smoothing_level >= 0.85 {
-            1
-        } else {
-            0
-        }
+        let level = self.style.smoothing_level.clamp(0.0, 1.0);
+        (level * MAX_SMOOTHING_RADIUS as f32).round() as usize
     }
 
     fn refresh_smoothed_tail(&mut self) {
@@ -269,6 +275,27 @@ mod tests {
     use crate::tool::tool_type::ToolType;
 
     #[test]
+    fn smoothing_radius_scales_continuously_with_the_level() {
+        let radius_for = |level: f32| {
+            let mut style = StrokeStyle::pen("#111", 4.0);
+            style.smoothing_level = level;
+            StrokeBuilder::new("page_001", ToolType::Ballpoint, style, 1).smoothing_radius()
+        };
+        assert_eq!(radius_for(0.0), 0);
+        assert_eq!(radius_for(1.0), MAX_SMOOTHING_RADIUS);
+        // Settings slider 20/50/80 (level = slider / 100) must land on distinct
+        // radii; the old three-band mapping collapsed them onto one outcome.
+        assert_eq!(radius_for(0.20), 1);
+        assert_eq!(radius_for(0.50), 2);
+        assert_eq!(radius_for(0.80), 3);
+        // The level crosses the set_tool_style IPC boundary: out-of-range and
+        // NaN values clamp instead of producing an absurd averaging window.
+        assert_eq!(radius_for(9.0), MAX_SMOOTHING_RADIUS);
+        assert_eq!(radius_for(-1.0), 0);
+        assert_eq!(radius_for(f32::NAN), 0);
+    }
+
+    #[test]
     fn incremental_smoothing_matches_full_rebuild() {
         let mut style = StrokeStyle::pen("#111", 4.0);
         style.smoothing_level = 1.0;
@@ -277,7 +304,7 @@ mod tests {
             builder.add_point(StrokePoint::new(index as f32 * 2.0, index as f32, index));
             assert_eq!(
                 builder.smoothed_points,
-                stroke_smoothing::moving_average(&builder.points, 2)
+                stroke_smoothing::moving_average(&builder.points, MAX_SMOOTHING_RADIUS)
             );
         }
     }

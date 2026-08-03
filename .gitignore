@@ -112,3 +112,6 @@ $RECYCLE.BIN/
 
 # Local trash staging (files moved here instead of deletion)
 **/_to_delete/
+
+# FUSE mount artifacts (Cowork VM)
+.fuse_hidden*
