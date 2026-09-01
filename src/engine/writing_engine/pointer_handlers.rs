@@ -50,7 +50,12 @@ impl WritingEngine {
             self.current_page_id = event.page_id.clone();
         }
 
-        let disposition = TouchBlocker::classify(&event, &self.pointer_state, self.is_gesture_mode);
+        let disposition = TouchBlocker::classify(
+            &event,
+            &self.pointer_state,
+            self.is_gesture_mode,
+            self.palm_rejection_ms,
+        );
 
         self.pointer_state.update(&event);
 
@@ -58,14 +63,17 @@ impl WritingEngine {
             return self.empty_event_packet(&event);
         }
 
-        if let Some(tool_type) = event
-            .tool_type
-            .clone()
-            .filter(|tool_type| tool_type != &self.current_tool)
-        {
-            self.set_tool(tool_type);
-        }
-
+        // v2-3: the tool is NOT read off the event. It used to be — every event
+        // carried `tool_type` and this synced from it — and because `set_tool`
+        // resets the style to that tool's defaults, the sync silently discarded
+        // whatever style the host had pushed. That is what forced the host to
+        // re-send the style before every single pen-down. The engine now holds
+        // the canonical tool+style, changed only through `set_tool` /
+        // `set_style` (the shell's `writing_engine_set_tool_style` does both
+        // atomically). `event.tool_type` survives as informational metadata for
+        // haptics and diagnostics; `event.temporary_tool_type` below is a
+        // different field and is still authoritative, because a stylus-button
+        // remap is per-event by nature.
         let base_tool = self.current_tool.clone();
         let base_style = self.current_style.clone();
         let temporary_tool = Self::temporary_tool_for_event(&event);

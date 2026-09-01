@@ -62,7 +62,7 @@ fn pen_preview_moves_emit_only_the_changed_tail() {
 fn pointer_cancel_discards_the_active_stroke() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
 
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         42,
@@ -70,7 +70,7 @@ fn pointer_cancel_discards_the_active_stroke() {
         10.0,
         1,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerCancel,
         ToolType::Pen,
         42,
@@ -78,7 +78,7 @@ fn pointer_cancel_discards_the_active_stroke() {
         20.0,
         2,
     ));
-    let packet = engine.handle_pointer_event(tool_event(
+    let packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         42,
@@ -195,7 +195,7 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
     large_touch.allow_touch_drawing = true;
 
     assert_eq!(
-        TouchBlocker::classify(&large_touch, &PointerState::default(), true),
+        TouchBlocker::classify(&large_touch, &PointerState::default(), true, 0),
         InputDisposition::Palm
     );
 
@@ -216,7 +216,7 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
         3,
     );
     assert_eq!(
-        TouchBlocker::classify(&touch, &pointer_state, true),
+        TouchBlocker::classify(&touch, &pointer_state, true, 0),
         InputDisposition::Palm
     );
 
@@ -229,12 +229,226 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
     );
     second_touch.is_primary = false;
     assert_eq!(
-        TouchBlocker::classify(&second_touch, &PointerState::default(), true),
+        TouchBlocker::classify(&second_touch, &PointerState::default(), true, 0),
         InputDisposition::Gesture
     );
     assert_eq!(
-        TouchBlocker::classify(&second_touch, &PointerState::default(), false),
+        TouchBlocker::classify(&second_touch, &PointerState::default(), false, 0),
         InputDisposition::NonPrimaryTouch
+    );
+}
+
+// v2-3: the "lone touch too soon after a pen lift is the writer's hand settling
+// back onto the page" gate used to live in the host
+// (editor-pointer-utils.js shouldSuppressTouchAfterPen). These are that
+// function's own scenarios, replayed against the engine: same inputs, same
+// accept/reject answer.
+#[test]
+fn palm_window_suppresses_a_lone_touch_just_after_pen_up() {
+    const WINDOW_MS: u32 = 200;
+
+    let mut pointer_state = PointerState::default();
+    pointer_state.update(&event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        900,
+    ));
+    pointer_state.update(&event(
+        InputEventType::PointerUp,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        1000,
+    ));
+    assert_eq!(pointer_state.since_pen_up(1100), Some(100));
+
+    let touch_at = |timestamp: u64| {
+        let mut touch = event(
+            InputEventType::PointerDown,
+            PointerType::Touch,
+            30.0,
+            30.0,
+            timestamp,
+        );
+        touch.allow_touch_drawing = true;
+        touch
+    };
+
+    // 100ms after the lift: inside the window, suppressed.
+    assert_eq!(
+        TouchBlocker::classify(&touch_at(1100), &pointer_state, false, WINDOW_MS),
+        InputDisposition::Palm
+    );
+    // Exactly at the window: half-open, so already allowed.
+    assert_eq!(
+        TouchBlocker::classify(&touch_at(1200), &pointer_state, false, WINDOW_MS),
+        InputDisposition::Draw
+    );
+    // Well past it: allowed.
+    assert_eq!(
+        TouchBlocker::classify(&touch_at(1300), &pointer_state, false, WINDOW_MS),
+        InputDisposition::Draw
+    );
+    // A zero window disables the gate entirely.
+    assert_eq!(
+        TouchBlocker::classify(&touch_at(1100), &pointer_state, false, 0),
+        InputDisposition::Draw
+    );
+    // No pen has lifted yet: nothing to be too soon after.
+    assert_eq!(
+        TouchBlocker::classify(&touch_at(1100), &PointerState::default(), false, WINDOW_MS),
+        InputDisposition::Draw
+    );
+}
+
+// The adaptive half of the gate: a second finger is a deliberate pan/zoom, never
+// a palm, so it is let through even inside the window.
+#[test]
+fn palm_window_never_suppresses_a_second_finger() {
+    let mut pointer_state = PointerState::default();
+    pointer_state.update(&event(
+        InputEventType::PointerUp,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        1000,
+    ));
+    // A pen-up for a pointer that was never down must not arm the window.
+    assert_eq!(pointer_state.since_pen_up(1100), None);
+
+    pointer_state.update(&event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        900,
+    ));
+    pointer_state.update(&event(
+        InputEventType::PointerUp,
+        PointerType::Pen,
+        20.0,
+        20.0,
+        1000,
+    ));
+
+    let mut second_touch = event(
+        InputEventType::PointerDown,
+        PointerType::Touch,
+        40.0,
+        40.0,
+        1100,
+    );
+    second_touch.is_primary = false;
+    assert_eq!(
+        TouchBlocker::classify(&second_touch, &pointer_state, true, 200),
+        InputDisposition::Gesture
+    );
+}
+
+// v2-3 regression: the engine no longer takes the tool off the event, so a style
+// pushed immediately before pen-down must be the one the stroke commits with.
+// Before this, every event synced the tool, and set_tool reset the style to that
+// tool's defaults — which is why the host had to re-send the style per stroke.
+#[test]
+fn a_style_pushed_right_before_pen_down_is_the_one_committed() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Pen);
+
+    let mut style = StrokeStyle::pen("#FF00AA", 9.5);
+    style.opacity = 0.42;
+    engine.set_style(style);
+
+    // The event still carries tool_type (haptics/diagnostics read it); it must
+    // no longer clobber the pushed style.
+    let mut down = event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        10.0,
+        10.0,
+        1,
+    );
+    down.tool_type = Some(ToolType::Pen);
+    engine.handle_pointer_event(down);
+    let mut up = event(InputEventType::PointerUp, PointerType::Pen, 30.0, 30.0, 2);
+    up.tool_type = Some(ToolType::Pen);
+    engine.handle_pointer_event(up);
+
+    let page = engine.document().get_page("page_001").unwrap();
+    let stroke = page.strokes.last().expect("stroke committed");
+    assert_eq!(stroke.style.color, "#FF00AA");
+    assert_eq!(stroke.style.width, 9.5);
+    assert_eq!(stroke.style.opacity, 0.42);
+}
+
+// The tool itself is canonical engine state now: an event naming a different
+// tool does not switch it.
+#[test]
+fn an_event_cannot_change_the_engines_tool() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Highlighter);
+
+    let mut down = event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        10.0,
+        10.0,
+        1,
+    );
+    down.tool_type = Some(ToolType::Eraser);
+    engine.handle_pointer_event(down);
+
+    assert_eq!(engine.current_tool(), &ToolType::Highlighter);
+}
+
+// …but the stylus-button remap still is per-event, and still wins for the events
+// that carry it.
+#[test]
+fn a_temporary_stylus_button_remap_still_applies() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Pen);
+
+    engine.handle_pointer_event(event(
+        InputEventType::PointerDown,
+        PointerType::Pen,
+        10.0,
+        10.0,
+        1,
+    ));
+    engine.handle_pointer_event(event(
+        InputEventType::PointerUp,
+        PointerType::Pen,
+        60.0,
+        10.0,
+        2,
+    ));
+    assert_eq!(
+        engine.document().get_page("page_001").unwrap().strokes.len(),
+        1
+    );
+
+    // Same pen, side button held: erases instead of inking, and the engine's own
+    // tool is unchanged afterwards.
+    for (event_type, x, timestamp) in [
+        (InputEventType::PointerDown, 10.0_f32, 3_u64),
+        (InputEventType::PointerMove, 35.0, 4),
+        (InputEventType::PointerUp, 60.0, 5),
+    ] {
+        let mut erase = event(event_type, PointerType::Pen, x, 10.0, timestamp);
+        erase.temporary_tool_type = Some(ToolType::Eraser);
+        erase.temporary_tool_width = Some(40.0);
+        erase.eraser_mode = EraserMode::Stroke;
+        erase.stylus_button = Some(StylusButton::Barrel);
+        engine.handle_pointer_event(erase);
+    }
+
+    assert_eq!(engine.current_tool(), &ToolType::Pen);
+    let page = engine.document().get_page("page_001").unwrap();
+    assert!(
+        page.strokes.is_empty(),
+        "the barrel-button eraser must have removed the stroke, got {} left",
+        page.strokes.len()
     );
 }
 
@@ -283,7 +497,7 @@ fn production_pen_families_have_distinct_width_dynamics() {
 
     for (tool_type, pointer_id) in tool_ranges {
         let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-        engine.handle_pointer_event(styled_tool_event(
+        engine.send(styled_tool_event(
             InputEventType::PointerDown,
             tool_type.clone(),
             0.15,
@@ -294,7 +508,7 @@ fn production_pen_families_have_distinct_width_dynamics() {
             20.0,
             1,
         ));
-        engine.handle_pointer_event(styled_tool_event(
+        engine.send(styled_tool_event(
             InputEventType::PointerMove,
             tool_type.clone(),
             1.0,
@@ -305,7 +519,7 @@ fn production_pen_families_have_distinct_width_dynamics() {
             34.0,
             12,
         ));
-        let packet = engine.handle_pointer_event(styled_tool_event(
+        let packet = engine.send(styled_tool_event(
             InputEventType::PointerUp,
             tool_type.clone(),
             0.75,
@@ -364,7 +578,7 @@ fn same_tool_pointer_event_preserves_configured_style() {
     style.smoothing_level = 0.0;
     engine.set_style(style);
 
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::FountainPen,
         760,
@@ -372,7 +586,7 @@ fn same_tool_pointer_event_preserves_configured_style() {
         10.0,
         1,
     ));
-    let packet = engine.handle_pointer_event(tool_event(
+    let packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::FountainPen,
         760,
@@ -387,7 +601,7 @@ fn same_tool_pointer_event_preserves_configured_style() {
 #[test]
 fn stylus_barrel_button_temporarily_uses_eraser() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         610,
@@ -395,7 +609,7 @@ fn stylus_barrel_button_temporarily_uses_eraser() {
         100.0,
         1,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Pen,
         610,
@@ -403,7 +617,7 @@ fn stylus_barrel_button_temporarily_uses_eraser() {
         100.0,
         2,
     ));
-    let original_packet = engine.handle_pointer_event(tool_event(
+    let original_packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         610,
@@ -470,7 +684,7 @@ fn all_frontend_tools_have_testable_engine_behavior() {
 
     for (index, tool_type) in writing_tools.iter().cloned().enumerate() {
         let y = 80.0 + index as f32 * 40.0;
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerDown,
             tool_type.clone(),
             index as u64 + 10,
@@ -478,7 +692,7 @@ fn all_frontend_tools_have_testable_engine_behavior() {
             y,
             index as u64 * 10 + 1,
         ));
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerMove,
             tool_type.clone(),
             index as u64 + 10,
@@ -486,7 +700,7 @@ fn all_frontend_tools_have_testable_engine_behavior() {
             y + 8.0,
             index as u64 * 10 + 2,
         ));
-        let packet = engine.handle_pointer_event(tool_event(
+        let packet = engine.send(tool_event(
             InputEventType::PointerUp,
             tool_type,
             index as u64 + 10,
@@ -499,7 +713,7 @@ fn all_frontend_tools_have_testable_engine_behavior() {
         assert!(!packet.render_items[0].is_preview);
     }
 
-    let text_packet = engine.handle_pointer_event(tool_event(
+    let text_packet = engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Text,
         100,
@@ -512,7 +726,7 @@ fn all_frontend_tools_have_testable_engine_behavior() {
     let lasso_packet = draw_lasso(&mut engine);
     assert!(!lasso_packet.selected_stroke_ids.is_empty());
 
-    let erase_packet = engine.handle_pointer_event(tool_event(
+    let erase_packet = engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Eraser,
         200,

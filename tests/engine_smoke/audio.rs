@@ -124,7 +124,7 @@ fn partial_eraser_replacements_preserve_audio_metadata() {
         3120,
     ));
 
-    let erase_packet = engine.handle_pointer_event(tool_event(
+    let erase_packet = engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Eraser,
         701,

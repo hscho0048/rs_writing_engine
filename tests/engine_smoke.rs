@@ -54,6 +54,29 @@ fn tool_event(
     event
 }
 
+/// v2-3: naming a tool on an event no longer switches the engine's tool — the
+/// engine holds it as canonical state. These tests therefore do what the host
+/// now does: select the tool through the canonical API, then dispatch. Sending
+/// a `tool_event` through `handle_pointer_event` directly (as
+/// `an_event_cannot_change_the_engines_tool` does) is the way to assert the
+/// engine ignores it.
+trait SendToolEvent {
+    fn send(&mut self, event: InputEvent) -> writing_engine::RenderPacket;
+}
+
+impl SendToolEvent for WritingEngine {
+    fn send(&mut self, event: InputEvent) -> writing_engine::RenderPacket {
+        if let Some(tool_type) = event
+            .tool_type
+            .clone()
+            .filter(|tool_type| tool_type != self.current_tool())
+        {
+            self.set_tool(tool_type);
+        }
+        self.handle_pointer_event(event)
+    }
+}
+
 fn pressure_event(
     event_type: InputEventType,
     pressure: f32,

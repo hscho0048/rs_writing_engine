@@ -4,7 +4,7 @@ use super::*;
 fn lasso_selects_stroke_when_path_crosses_segment() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     let original_packet = {
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerDown,
             ToolType::Pen,
             770,
@@ -12,7 +12,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
             100.0,
             1,
         ));
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerMove,
             ToolType::Pen,
             770,
@@ -20,7 +20,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
             100.0,
             2,
         ));
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerUp,
             ToolType::Pen,
             770,
@@ -31,7 +31,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
     };
     let original_id = original_packet.render_items[0].stroke_id.clone();
 
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Lasso,
         771,
@@ -39,7 +39,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
         80.0,
         4,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Lasso,
         771,
@@ -47,7 +47,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
         80.0,
         5,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Lasso,
         771,
@@ -55,7 +55,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
         120.0,
         6,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Lasso,
         771,
@@ -63,7 +63,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
         120.0,
         7,
     ));
-    let packet = engine.handle_pointer_event(tool_event(
+    let packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Lasso,
         771,
@@ -79,7 +79,7 @@ fn lasso_selects_stroke_when_path_crosses_segment() {
 fn selected_strokes_can_move_scale_recolor_and_undo() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     let packet = {
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerDown,
             ToolType::Pen,
             780,
@@ -87,7 +87,7 @@ fn selected_strokes_can_move_scale_recolor_and_undo() {
             100.0,
             1,
         ));
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerUp,
             ToolType::Pen,
             780,
@@ -144,7 +144,7 @@ fn selected_strokes_can_move_scale_recolor_and_undo() {
 fn copy_selection_returns_selected_strokes_without_recording_history() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     let packet = {
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerDown,
             ToolType::Pen,
             781,
@@ -152,7 +152,7 @@ fn copy_selection_returns_selected_strokes_without_recording_history() {
             100.0,
             1,
         ));
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerUp,
             ToolType::Pen,
             781,
@@ -181,7 +181,7 @@ fn copy_selection_returns_selected_strokes_without_recording_history() {
 fn paste_strokes_assigns_new_ids_offsets_and_selects_pasted_strokes() {
     let mut source = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     let packet = {
-        source.handle_pointer_event(tool_event(
+        source.send(tool_event(
             InputEventType::PointerDown,
             ToolType::Pen,
             782,
@@ -189,7 +189,7 @@ fn paste_strokes_assigns_new_ids_offsets_and_selects_pasted_strokes() {
             100.0,
             1,
         ));
-        source.handle_pointer_event(tool_event(
+        source.send(tool_event(
             InputEventType::PointerUp,
             ToolType::Pen,
             782,
@@ -233,7 +233,7 @@ fn paste_strokes_assigns_new_ids_offsets_and_selects_pasted_strokes() {
 fn delete_selection_removes_selected_strokes_and_restores_them_on_undo() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     let first_packet = {
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerDown,
             ToolType::Pen,
             783,
@@ -241,7 +241,7 @@ fn delete_selection_removes_selected_strokes_and_restores_them_on_undo() {
             100.0,
             1,
         ));
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerUp,
             ToolType::Pen,
             783,
@@ -251,7 +251,7 @@ fn delete_selection_removes_selected_strokes_and_restores_them_on_undo() {
         ))
     };
     let second_packet = {
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerDown,
             ToolType::Pen,
             784,
@@ -259,7 +259,7 @@ fn delete_selection_removes_selected_strokes_and_restores_them_on_undo() {
             300.0,
             3,
         ));
-        engine.handle_pointer_event(tool_event(
+        engine.send(tool_event(
             InputEventType::PointerUp,
             ToolType::Pen,
             784,
@@ -292,7 +292,7 @@ fn delete_selection_removes_selected_strokes_and_restores_them_on_undo() {
 }
 
 pub(super) fn draw_lasso(engine: &mut WritingEngine) -> writing_engine::RenderPacket {
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Lasso,
         300,
@@ -300,7 +300,7 @@ pub(super) fn draw_lasso(engine: &mut WritingEngine) -> writing_engine::RenderPa
         60.0,
         3000,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Lasso,
         300,
@@ -308,7 +308,7 @@ pub(super) fn draw_lasso(engine: &mut WritingEngine) -> writing_engine::RenderPa
         60.0,
         3001,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Lasso,
         300,
@@ -316,7 +316,7 @@ pub(super) fn draw_lasso(engine: &mut WritingEngine) -> writing_engine::RenderPa
         170.0,
         3002,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Lasso,
         300,
@@ -324,7 +324,7 @@ pub(super) fn draw_lasso(engine: &mut WritingEngine) -> writing_engine::RenderPa
         170.0,
         3003,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Lasso,
         300,

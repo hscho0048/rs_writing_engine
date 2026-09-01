@@ -32,4 +32,6 @@ pub struct WritingEngine {
     pointer_state: PointerState,
     revision: u64,
     is_gesture_mode: bool,
+    /// Host input preference, pushed once (v2-3). See `TouchBlocker::classify`.
+    palm_rejection_ms: u32,
 }

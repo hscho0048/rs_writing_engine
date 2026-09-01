@@ -45,6 +45,18 @@ impl WritingEngine {
         self.is_gesture_mode = enabled;
     }
 
+    /// Window after a pen lift during which a lone touch is rejected as palm.
+    /// A per-device host preference, so the host owns the VALUE — but the engine
+    /// owns applying it, because it is the side that sees a timestamp on every
+    /// event. Pushed on change, never per event. 0 disables the gate.
+    pub fn set_palm_rejection_ms(&mut self, milliseconds: u32) {
+        self.palm_rejection_ms = milliseconds;
+    }
+
+    pub fn palm_rejection_ms(&self) -> u32 {
+        self.palm_rejection_ms
+    }
+
     pub fn translate_selection(
         &mut self,
         page_id: &str,

@@ -51,6 +51,7 @@ impl WritingEngine {
         Self {
             current_document: document,
             current_page_id,
+            palm_rejection_ms: 0,
             current_tool: ToolType::Pen,
             current_style: StrokeStyle::default(),
             active_stroke_builder: None,

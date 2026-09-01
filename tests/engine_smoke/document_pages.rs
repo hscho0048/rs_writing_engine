@@ -21,7 +21,7 @@ fn loaded_document_advances_generated_stroke_ids() {
         .add_stroke(existing.clone());
 
     let mut engine = WritingEngine::from_document(document);
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         909,
@@ -29,7 +29,7 @@ fn loaded_document_advances_generated_stroke_ids() {
         80.0,
         10,
     ));
-    let packet = engine.handle_pointer_event(tool_event(
+    let packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         909,

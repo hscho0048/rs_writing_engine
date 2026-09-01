@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn eraser_splits_stroke_and_undo_restores_original() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         600,
@@ -11,7 +11,7 @@ fn eraser_splits_stroke_and_undo_restores_original() {
         100.0,
         1,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Pen,
         600,
@@ -19,7 +19,7 @@ fn eraser_splits_stroke_and_undo_restores_original() {
         100.0,
         2,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Pen,
         600,
@@ -27,7 +27,7 @@ fn eraser_splits_stroke_and_undo_restores_original() {
         100.0,
         3,
     ));
-    let original_packet = engine.handle_pointer_event(tool_event(
+    let original_packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         600,
@@ -37,7 +37,7 @@ fn eraser_splits_stroke_and_undo_restores_original() {
     ));
     let original_id = original_packet.render_items[0].stroke_id.clone();
 
-    let erase_packet = engine.handle_pointer_event(tool_event(
+    let erase_packet = engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Eraser,
         601,
@@ -70,7 +70,7 @@ fn eraser_splits_stroke_and_undo_restores_original() {
 #[test]
 fn stroke_eraser_removes_whole_stroke_without_replacement_fragments() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         700,
@@ -78,7 +78,7 @@ fn stroke_eraser_removes_whole_stroke_without_replacement_fragments() {
         100.0,
         1,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Pen,
         700,
@@ -86,7 +86,7 @@ fn stroke_eraser_removes_whole_stroke_without_replacement_fragments() {
         100.0,
         2,
     ));
-    let original_packet = engine.handle_pointer_event(tool_event(
+    let original_packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         700,
@@ -105,7 +105,7 @@ fn stroke_eraser_removes_whole_stroke_without_replacement_fragments() {
         4,
     );
     erase.eraser_mode = EraserMode::Stroke;
-    let erase_packet = engine.handle_pointer_event(erase);
+    let erase_packet = engine.send(erase);
 
     // Whole stroke gone...
     assert_eq!(erase_packet.deleted_stroke_ids, vec![original_id.clone()]);
@@ -126,7 +126,7 @@ fn stroke_eraser_removes_whole_stroke_without_replacement_fragments() {
 #[test]
 fn eraser_splits_sparse_segment_instead_of_deleting_whole_stroke() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         610,
@@ -134,7 +134,7 @@ fn eraser_splits_sparse_segment_instead_of_deleting_whole_stroke() {
         100.0,
         1,
     ));
-    let original_packet = engine.handle_pointer_event(tool_event(
+    let original_packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         610,
@@ -144,7 +144,7 @@ fn eraser_splits_sparse_segment_instead_of_deleting_whole_stroke() {
     ));
     let original_id = original_packet.render_items[0].stroke_id.clone();
 
-    let erase_packet = engine.handle_pointer_event(tool_event(
+    let erase_packet = engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Eraser,
         611,
@@ -177,7 +177,7 @@ fn eraser_splits_sparse_segment_instead_of_deleting_whole_stroke() {
 #[test]
 fn partial_eraser_samples_move_path_and_removes_midpoint_remnant() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         612,
@@ -185,7 +185,7 @@ fn partial_eraser_samples_move_path_and_removes_midpoint_remnant() {
         100.0,
         1,
     ));
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Pen,
         612,
@@ -193,7 +193,7 @@ fn partial_eraser_samples_move_path_and_removes_midpoint_remnant() {
         100.0,
         2,
     ));
-    let original_packet = engine.handle_pointer_event(tool_event(
+    let original_packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         612,
@@ -203,7 +203,7 @@ fn partial_eraser_samples_move_path_and_removes_midpoint_remnant() {
     ));
     let original_id = original_packet.render_items[0].stroke_id.clone();
 
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Eraser,
         613,
@@ -211,7 +211,7 @@ fn partial_eraser_samples_move_path_and_removes_midpoint_remnant() {
         100.0,
         4,
     ));
-    let erase_packet = engine.handle_pointer_event(tool_event(
+    let erase_packet = engine.send(tool_event(
         InputEventType::PointerMove,
         ToolType::Eraser,
         613,
@@ -240,7 +240,7 @@ fn partial_eraser_samples_move_path_and_removes_midpoint_remnant() {
 #[test]
 fn stroke_eraser_deletes_entire_hit_stroke() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
-    engine.handle_pointer_event(tool_event(
+    engine.send(tool_event(
         InputEventType::PointerDown,
         ToolType::Pen,
         620,
@@ -248,7 +248,7 @@ fn stroke_eraser_deletes_entire_hit_stroke() {
         100.0,
         1,
     ));
-    let original_packet = engine.handle_pointer_event(tool_event(
+    let original_packet = engine.send(tool_event(
         InputEventType::PointerUp,
         ToolType::Pen,
         620,
@@ -267,7 +267,7 @@ fn stroke_eraser_deletes_entire_hit_stroke() {
         3,
     );
     erase_event.eraser_mode = EraserMode::Stroke;
-    let erase_packet = engine.handle_pointer_event(erase_event);
+    let erase_packet = engine.send(erase_event);
 
     assert_eq!(erase_packet.deleted_stroke_ids, vec![original_id.clone()]);
     assert!(erase_packet.render_items.is_empty());
