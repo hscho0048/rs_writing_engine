@@ -108,6 +108,23 @@ fn workspace_c_abi_round_trips_json_and_frees_ownership() {
         1
     );
 
+    // Draw one stroke through the workspace C ABI, so the export that actually
+    // produces ink is covered by the same round trip that covers the rest.
+    for (event_type, x, timestamp) in [("pointer_down", 40.0, 1), ("pointer_up", 90.0, 2)] {
+        let event = CString::new(format!(
+            r#"{{"event_type":"{event_type}","document_id":"doc","page_id":"page_001","pointer_id":1,"pointer_type":"pen","x":{x},"y":40.0,"pressure":0.6,"timestamp":{timestamp},"scale":1.0,"offset_x":0.0,"offset_y":0.0,"is_primary":true}}"#
+        ))
+        .unwrap();
+        let packet = unsafe {
+            take_string(writing_workspace_handle_pointer_event_json(
+                workspace,
+                event.as_ptr(),
+            ))
+        };
+        let packet: serde_json::Value = serde_json::from_str(&packet).unwrap();
+        assert_eq!(packet["page_id"], "page_001", "got {packet}");
+    }
+
     let query = CString::new(
         serde_json::to_string(&crate::search::search_index::SearchQuery::new("missing")).unwrap(),
     )

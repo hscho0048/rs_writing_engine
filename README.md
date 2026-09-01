@@ -1,55 +1,73 @@
-# Writing Engine
+# writing_engine
 
-Frontend-independent Rust writing engine skeleton for a Flutter-first handwriting app.
+The engine behind InkDesk's handwriting: it owns the document, the ink geometry,
+and what the ink looks like. It draws nothing itself — it returns render data —
+so a host can put that data on a canvas, an SVG surface, or a native renderer
+without reimplementing any of the hard parts.
 
-This project is generated from the final Rust writing engine requirements document. The crate keeps UI-specific logic out of the core engine and returns render data rather than drawing directly.
+## Architecture in three paragraphs
 
-## Included MVP Scope
+**The engine owns geometry and appearance.** A pointer event goes in; a
+`RenderPacket` comes out, carrying the strokes that changed, the regions that
+went dirty, and — for committed ink — the SVG path data to draw. Building that
+path is the part hosts used to duplicate: arc-length resampling, Chaikin
+smoothing, a low-pass over the per-point widths, end tapering, and a union of
+per-segment quads with round join discs. It lives in `render::ink_path`, and it
+is gated byte-for-byte against the reference implementation
+(`tests/ink_path_parity.rs`), because two implementations of "what ink looks
+like" will always drift.
 
-- Pen, pencil, and highlighter stroke creation
-- Page-coordinate storage with viewport-based coordinate mapping
-- Strict touch blocking outside gesture mode
-- Platform-neutral palm rejection and stylus button input fields
-- Whole-stroke eraser hit testing
-- Incremental render packets and dirty regions
-- GPU/Skia-friendly render points with per-point pressure, width, speed, tilt, azimuth, altitude, and twist
-- Page/document storage models
-- Workspace session layer for multiple open documents and multi-page render requests
-- JSON save/load
-- Undo/redo command stack for add/delete/replace stroke
-- Partial eraser support that replaces an erased stroke with remaining stroke fragments
-- PDF annotation data models and dependency-free PDF export
-- OCR-result-backed handwriting search index
-- JSON, Dart FFI/C ABI, WASM, and native frontend adapter boundaries
-- License/dependency policy placeholders
+**The host owns the screen and the operating system.** Where the page is, how
+big it is on this display, what a pointer event means in page coordinates, when
+to persist, what the toolbar looks like — none of that is the engine's business,
+and none of it is guessable from inside. The host also renders the wet stroke
+under the pen (transient geometry at frame rate, against a stroke the engine has
+not committed yet) and realizes the appearance parameters the engine cannot
+rasterize into a path, such as the pencil's paper grain.
 
-## Build
+**[CONTRACT.md](CONTRACT.md) is the boundary.** It lists every piece of state —
+tool, style, palm rejection, eraser mode and width, coordinate mapping, page
+bounds, save triggering, undo — with its owner, the call that syncs it, and who
+wins on disagreement. The one rule underneath it: state the engine owns is
+pushed on change, never restated on every event. Read it before adding an engine
+API or a host call site.
+
+## Running the tests
 
 ```bash
-cargo check
+cargo check --all-targets   # must be warning-free
 cargo test
 ```
 
-## Frontend Integration
+`tests/ink_path_parity.rs` replays a frozen corpus of reference output
+(`tests/fixtures/ink_path/`) and requires byte-identical strings. If it fails,
+the engine would draw different ink than the host does — fix the port rather
+than loosening the comparison. The fixtures are generated once, by the host's
+`scripts/gen-ink-path-fixtures.cjs`, and committed; tests never regenerate them.
 
-The core engine stays UI-independent. Frontends send JSON `InputEvent` values and receive JSON `RenderPacket` values or PDF bytes.
+## Embedding
 
-- Flutter/Dart FFI and native clients can use the exported C ABI symbols in `src/ffi/native_bridge.rs`.
-- Web clients can build with `--features wasm` to expose the `WasmWritingEngine` wrapper through `wasm-bindgen`.
-- Simple Flutter or server-side Rust adapters can use the safe JSON helpers in `src/ffi/flutter_bridge.rs`.
-- Multi-document apps can use `WorkspaceEngine` or `WasmWorkspaceEngine` to route events by document and render multiple pages for split views.
-- Platform adapters can leave unsupported stylus fields as `null` or default values. The engine accepts normalized `stylus_button`, `is_eraser_tip`, raw `buttons`, and touch contact size fields without depending on a specific frontend.
+`ffi::native_bridge` is the embedding path: a C ABI over JSON, with the engine
+and workspace as opaque pointers. There is no wasm or flutter bridge, and adding
+one is not a goal — the surface exists to serve real embedders, and speculative
+ones cost more than they are worth.
 
-Example WASM build:
-
-```bash
-cargo install wasm-pack
-wasm-pack build --target web --features wasm
+```c
+WritingEngine* engine = writing_engine_create("document_001", "Notebook", 1080.0f, 1920.0f);
+char* packet_json = writing_engine_handle_pointer_event_json(engine, event_json);
+/* … use the packet … */
+writing_engine_free_string(packet_json);
+writing_engine_free(engine);
 ```
 
-A minimal browser demo is available in `examples/simple-web`. After building the WASM package, serve the repository root and open `http://localhost:8088/examples/simple-web/`. The demo includes a `Run all tool test` button that exercises Pen, Pencil, Highlighter, Eraser, Lasso, Shape, Text, search, and PDF export.
+Every returned string is owned by the caller and must be released with
+`writing_engine_free_string`; byte buffers (PDF export) with
+`writing_engine_free_bytes`. Passing a null pointer returns a JSON error rather
+than unwinding across the ABI. `writing_workspace_*` is the same shape one level
+up, for a host holding several open documents.
 
-## Minimal Usage
+A host that links the crate directly — as InkDesk's Tauri shell does — skips the
+C ABI and calls `WorkspaceEngine` / `WritingEngine`:
 
 ```rust
 use writing_engine::{InputEvent, InputEventType, PointerType, ToolType, WritingEngine};
@@ -57,7 +75,7 @@ use writing_engine::{InputEvent, InputEventType, PointerType, ToolType, WritingE
 let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
 engine.set_tool(ToolType::Pen);
 
-let event = InputEvent::new(
+let packet = engine.handle_pointer_event(InputEvent::new(
     InputEventType::PointerDown,
     "document_001",
     "page_001",
@@ -66,53 +84,38 @@ let event = InputEvent::new(
     120.0,
     300.0,
     1000,
-);
-
-let render_packet = engine.handle_pointer_event(event);
+));
 ```
 
-## Search and PDF
+`RenderPacket::to_bytes` is the transport InkDesk actually uses: bincode, which
+is compact but **not** self-describing. A field added to `RenderItem` shifts
+every byte after it, so a hand-written decoder on the host side has to change in
+the same commit. Regenerate the reference bytes with
+`cargo test --lib emit_bincode_fixture -- --ignored --nocapture`.
 
-Search is implemented as an OCR-result-backed index. The engine does not bundle or call an OCR model; a frontend or service supplies `OcrResult` data, and the engine stores searchable text, confidence, result bounding boxes, and related stroke IDs.
-
-PDF export is implemented without an additional PDF crate. It writes a new PDF containing page-sized writing layers, annotation objects, and optional invisible OCR text for PDF search. It does not decrypt, modify, or extract text from a source PDF.
-
-## Service-Ready Engine Direction
-
-The core engine now exposes renderer-neutral data that can feed Canvas 2D, WebGL/WebGPU, Flutter/Skia, or native renderers. `RenderItem.points` remains for compatibility, while `RenderItem.render_points` provides per-point pressure, effective width, speed, and tilt data for production renderers.
-
-Palm rejection is handled before drawing. Touch input is treated as palm input outside gesture mode, large contact areas are rejected even in gesture mode, and touch input that overlaps an active pen is rejected. Normalized stylus eraser intent, such as a barrel button or eraser tip, temporarily routes a pen event through the eraser without permanently changing the selected tool.
-
-The eraser no longer has to remove an entire stroke. When the eraser touches stored points, the engine deletes the original stroke, creates replacement fragments, records the operation as undoable history, and returns one render packet containing both deleted IDs and replacement render items.
-
-Page-level APIs are available for adding pages, switching the current page, soft deleting pages, and requesting a full page render packet. This keeps frontend navigation separate from stroke rendering.
-
-`WorkspaceEngine` sits above `WritingEngine` for app-level scenarios. It can open several documents, route pointer input by `document_id`, render several pages for split/two-page views, search across open documents, export one document to PDF, and expose document metadata for tabs or window lists. The frontend still owns layout, tabs, scrolling, and split-view UI.
-
-Remaining production work before a commercial release should focus on persistent storage backends, encrypted/local document storage policy, full PDF background merging, OCR-provider integration, renderer-specific benchmarks, and device QA across Apple Pencil, S Pen, Surface Pen, mouse, and touch.
-
-## Project Layout
+## What is here
 
 ```text
 src/
-  engine/      document/page/writing engine orchestration
-  input/       pointer events, touch blocking, coalescing, hover state
-  stroke/      stroke models, builder, smoothing, metrics
-  tool/        tool types and default style helpers
-  eraser/      hit testing and whole-stroke eraser engine
-  selection/   lasso and selection primitives
-  shape/       shape recognition placeholders
-  transform/   viewport and coordinate mapping
-  history/     command stack and operation log
-  storage/     document/page data and JSON serialization
-  render/      render items, layers, packets, dirty regions, cache
-  pdf/         PDF annotation/export models
-  search/      OCR/search index models
-  sync/        sync operation/conflict placeholders
-  ffi/         adapter placeholders
-  legal/       license/dependency policy helpers
+  geometry.rs points and rectangles, shared by everything below
+  engine/     workspace + writing engine orchestration
+  input/      pointer events, palm rejection, pointer state
+  stroke/     stroke model, builder, smoothing, metrics, style
+  tool/       tool types and per-tool default styles
+  eraser/     hit testing, whole-stroke and partial erasing
+  selection/  lasso selection and transforms
+  shape/      shape fitting for the shape tool
+  transform/  viewport and coordinate mapping
+  history/    undo/redo command stack
+  storage/    document/page data, JSON serialization, spatial index
+  render/     render items, packets, dirty regions, ink path construction
+  pdf/        PDF import, text extraction, and dependency-free export
+  search/     OCR-backed handwriting search index
+  haptics/    platform-neutral stylus haptic cue selection
+  ffi/        the C ABI embedding path
 ```
 
-## Notes
-
-The current code is a compile-ready MVP engine. Advanced functionality such as partial erasing, full shape recognition, OCR model execution, original PDF merging, and sync conflict resolution is represented by extension points and data models rather than production algorithms.
+Search is an index over OCR results the host supplies — the engine bundles no
+OCR model and calls none. PDF export writes a new document (writing layers,
+annotations, optional invisible OCR text) without a PDF crate; merging over an
+imported source PDF is the host's job.

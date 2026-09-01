@@ -5,7 +5,6 @@ pub mod geometry;
 pub mod haptics;
 pub mod history;
 pub mod input;
-pub mod legal;
 pub mod pdf;
 pub mod render;
 pub mod search;
@@ -13,7 +12,6 @@ pub mod selection;
 pub mod shape;
 pub mod storage;
 pub mod stroke;
-pub mod sync;
 pub mod tool;
 pub mod transform;
 

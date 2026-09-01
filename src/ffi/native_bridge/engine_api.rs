@@ -13,15 +13,6 @@ use super::support::{
     string_to_c, vec_to_ffi_bytes, FfiBytes,
 };
 
-pub fn create_native_engine(
-    document_id: &str,
-    title: &str,
-    width: f32,
-    height: f32,
-) -> WritingEngine {
-    WritingEngine::new(document_id, title, width, height)
-}
-
 /// # Safety
 ///
 /// `document_id` and `title` must be valid null-terminated UTF-8 C strings, or null to use defaults.
