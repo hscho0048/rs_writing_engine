@@ -8,6 +8,7 @@ use crate::stroke::stroke_point::StrokePoint;
 use crate::stroke::stroke_style::BlendMode;
 use crate::tool::tool_type::ToolType;
 
+use super::ink_path::{self, InkPath};
 use super::render_layer::RenderLayerKind;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -24,24 +25,41 @@ pub struct RenderPoint {
     pub twist: f32,
 }
 
-/// Per-stroke cache of the tessellated `render_points`. Building them runs every
-/// point through `effective_width_for_point` (a `powf` per point), so a full-page
-/// render that re-tessellated every committed stroke each frame was the #9b hot
-/// spot. Filled lazily on the first render and dropped whenever the stroke's
-/// geometry/width changes (`Stroke::refresh_metrics`). Derived data: excluded from
-/// equality and never serialized (the field on `Stroke` is `#[serde(skip)]`).
+/// Per-stroke cache of the tessellated `render_points` and the built ink path.
+/// Tessellation runs every point through `effective_width_for_point` (a `powf`
+/// per point), so a full-page render that re-tessellated every committed stroke
+/// each frame was the #9b hot spot; path construction (v2-2a) is heavier still —
+/// resample, Chaikin, taper, then a formatted SVG string. Both are filled lazily
+/// on first use and dropped whenever the stroke's geometry/width changes
+/// (`Stroke::refresh_metrics`). Derived data: excluded from equality and never
+/// serialized (the field on `Stroke` is `#[serde(skip)]`).
+///
+/// The two slots fill independently because previews want only the first: a wet
+/// stroke re-renders every frame and the host builds its own preview geometry,
+/// so paying for a committed path there would be pure waste.
 #[derive(Default)]
-pub struct TessellationCache(RefCell<Option<Vec<RenderPoint>>>);
+pub struct TessellationCache {
+    points: RefCell<Option<Vec<RenderPoint>>>,
+    // `Option<Option<_>>`: the outer is "has this been computed", the inner is
+    // "does this tool produce a path at all".
+    ink_path: RefCell<Option<Option<InkPath>>>,
+}
 
 impl TessellationCache {
     fn get_or_fill(&self, compute: impl FnOnce() -> Vec<RenderPoint>) -> Vec<RenderPoint> {
-        let mut slot = self.0.borrow_mut();
+        let mut slot = self.points.borrow_mut();
+        slot.get_or_insert_with(compute).clone()
+    }
+
+    fn ink_path_or_fill(&self, compute: impl FnOnce() -> Option<InkPath>) -> Option<InkPath> {
+        let mut slot = self.ink_path.borrow_mut();
         slot.get_or_insert_with(compute).clone()
     }
 
     /// Drop the cached tessellation so the next render recomputes it.
     pub fn invalidate(&self) {
-        self.0.borrow_mut().take();
+        self.points.borrow_mut().take();
+        self.ink_path.borrow_mut().take();
     }
 }
 
@@ -93,6 +111,21 @@ pub struct RenderItem {
     /// Typed text content for text-layer items (mirrors `Stroke.text`).
     #[serde(default)]
     pub text: Option<String>,
+    /// v2-2a: engine-built SVG path data for the stroke's ink, byte-identical to
+    /// what the frontend's JS ribbon builder produces (see `render::ink_path`).
+    /// `None` for previews (the host owns wet ink) and for tools that draw no
+    /// ribbon (eraser, lasso, shape, text).
+    ///
+    /// No `skip_serializing_if`, for the same reason `points_start` has none: the
+    /// packet travels over bincode, a non-self-describing format where an omitted
+    /// field desyncs the decoder. `None` costs one tag byte.
+    #[serde(default)]
+    pub path_d: Option<String>,
+    /// The ribbon's round joins and end caps, a separate filled path so its
+    /// nonzero winding never interacts with the quads'. `None` for the
+    /// constant-width and fountain-nib branches, which emit a single path.
+    #[serde(default)]
+    pub path_joins: Option<String>,
 }
 
 impl RenderItem {
@@ -116,6 +149,15 @@ impl RenderItem {
         let render_points = stroke
             .tessellation
             .get_or_fill(|| Self::tessellate(stroke, points));
+        // Committed strokes only: a preview's geometry changes every frame and the
+        // host builds its own wet ink, so building a path there would be waste.
+        let ink_path = if is_preview {
+            None
+        } else {
+            stroke.tessellation.ink_path_or_fill(|| {
+                ink_path::build_ink_path(&stroke.tool_type, stroke.style.width, &render_points)
+            })
+        };
         Self {
             stroke_id: stroke.stroke_id.clone(),
             tool_type: stroke.tool_type.clone(),
@@ -131,6 +173,11 @@ impl RenderItem {
             audio_time_ms: stroke.audio_time_ms,
             audio_session_id: stroke.audio_session_id.clone(),
             text: stroke.text.clone(),
+            path_d: ink_path.as_ref().map(|path| path.d.clone()),
+            path_joins: ink_path
+                .as_ref()
+                .filter(|path| !path.joins.is_empty())
+                .map(|path| path.joins.clone()),
         }
     }
 

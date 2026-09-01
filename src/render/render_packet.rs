@@ -325,6 +325,8 @@ mod tests {
                 audio_time_ms: None,
                 audio_session_id: None,
                 text: Some("t".to_string()),
+                path_d: Some("M1 2 L3 4".to_string()),
+                path_joins: None,
             }],
             dirty_regions: vec![DirtyRegion::new(Rect::new(1.0, 1.0, 1.0, 1.0))],
             deleted_stroke_ids: vec!["d1".to_string()],
