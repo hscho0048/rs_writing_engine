@@ -147,13 +147,6 @@ impl SearchIndex {
     pub fn search_text(&self, text: &str) -> Vec<SearchResult> {
         self.search(&SearchQuery::new(text))
     }
-
-    pub fn entries_for_page(&self, page_id: &str) -> Vec<&HandwritingIndexEntry> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.page_id == page_id)
-            .collect()
-    }
 }
 
 /// Lowercases each char to a single representative char so the result has the

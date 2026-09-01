@@ -30,13 +30,6 @@ impl ToolType {
                 | ToolType::Highlighter
         )
     }
-
-    pub fn is_editing_tool(&self) -> bool {
-        matches!(
-            self,
-            ToolType::Eraser | ToolType::Lasso | ToolType::Shape | ToolType::Text
-        )
-    }
 }
 
 #[cfg(test)]

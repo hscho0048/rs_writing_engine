@@ -97,13 +97,6 @@ impl PageData {
         Some(original)
     }
 
-    pub fn strokes_intersecting_rect(&self, rect: &Rect) -> Vec<&Stroke> {
-        self.strokes
-            .iter()
-            .filter(|stroke| stroke.bounding_box.intersects(rect))
-            .collect()
-    }
-
     /// Strokes near `region` via the per-page spatial grid (#7/#8), in z-order.
     /// A coarse superset (cell-level) of the strokes whose bounding box overlaps
     /// `region` — callers still apply their exact geometry test to the result.

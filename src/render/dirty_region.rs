@@ -11,8 +11,4 @@ impl DirtyRegion {
     pub fn new(rect: Rect) -> Self {
         Self { rect }
     }
-
-    pub fn from_rect(rect: Rect) -> Self {
-        Self::new(rect)
-    }
 }

@@ -12,13 +12,6 @@ pub enum InputDisposition {
 }
 
 impl TouchBlocker {
-    pub fn should_block(event: &InputEvent, is_gesture_mode: bool) -> bool {
-        matches!(
-            Self::classify(event, &PointerState::default(), is_gesture_mode),
-            InputDisposition::Palm | InputDisposition::NonPrimaryTouch
-        )
-    }
-
     pub fn classify(
         event: &InputEvent,
         pointer_state: &PointerState,

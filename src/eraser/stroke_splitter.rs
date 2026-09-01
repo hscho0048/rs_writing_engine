@@ -6,14 +6,6 @@ use crate::stroke::stroke_point::StrokePoint;
 
 use super::hit_test::point_hits_eraser;
 
-pub fn split_stroke_at_eraser_contact(
-    stroke: &Stroke,
-    center: Point,
-    radius: f32,
-) -> Option<Vec<Stroke>> {
-    split_stroke_at_eraser_contacts(stroke, &[center], radius)
-}
-
 pub fn split_stroke_at_eraser_contacts(
     stroke: &Stroke,
     centers: &[Point],
