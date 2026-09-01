@@ -126,6 +126,18 @@ pub struct RenderItem {
     /// constant-width and fountain-nib branches, which emit a single path.
     #[serde(default)]
     pub path_joins: Option<String>,
+    /// How to paint `path_d`: filled with nonzero winding when true, otherwise
+    /// stroked along the centreline at `width` with round caps and joins. Says
+    /// so explicitly rather than leaving the host to infer it from `tool_type`.
+    /// Meaningless (and false) when `path_d` is `None`.
+    #[serde(default)]
+    pub path_fill: bool,
+    /// v2-2b appearance descriptor: the identity whose hash seeds the pencil's
+    /// paper-grain phase. The engine cannot rasterize graphite grain, but it can
+    /// own *which* stroke the grain belongs to — the host used to fall back to
+    /// `stroke_id` and guess. `Some` only for pencil.
+    #[serde(default)]
+    pub grain_seed: Option<String>,
 }
 
 impl RenderItem {
@@ -164,7 +176,15 @@ impl RenderItem {
             color: stroke.style.color.clone(),
             width: stroke.style.width,
             opacity: stroke.style.opacity,
-            blend_mode: stroke.style.blend_mode.clone(),
+            // Pencil is always multiplied. It used to be the host that knew
+            // that (render-core.js special-cased the tool name); the engine says
+            // it now, so a style pushed without the flag cannot render graphite
+            // as opaque ink.
+            blend_mode: if matches!(stroke.tool_type, ToolType::Pencil) {
+                BlendMode::Multiply
+            } else {
+                stroke.style.blend_mode.clone()
+            },
             points_start,
             render_points,
             bounding_box: stroke.bounding_box,
@@ -178,6 +198,9 @@ impl RenderItem {
                 .as_ref()
                 .filter(|path| !path.joins.is_empty())
                 .map(|path| path.joins.clone()),
+            path_fill: ink_path.as_ref().is_some_and(|path| path.fill),
+            grain_seed: matches!(stroke.tool_type, ToolType::Pencil)
+                .then(|| stroke.stroke_id.clone()),
         }
     }
 
@@ -235,5 +258,84 @@ mod tests {
 
         let after = RenderItem::from_stroke(&stroke, false).render_points;
         assert_eq!(after[0].x, 110.0);
+    }
+
+    fn stroke_with(tool: ToolType, style: StrokeStyle) -> Stroke {
+        Stroke::new(
+            "stroke_1".to_string(),
+            "page_1".to_string(),
+            tool,
+            style,
+            vec![
+                {
+                    let mut point = StrokePoint::new(0.0, 0.0, 1);
+                    point.pressure = 0.2;
+                    point
+                },
+                {
+                    let mut point = StrokePoint::new(30.0, 4.0, 2);
+                    point.pressure = 0.6;
+                    point
+                },
+                {
+                    let mut point = StrokePoint::new(60.0, 0.0, 3);
+                    point.pressure = 1.0;
+                    point
+                },
+            ],
+            1,
+        )
+    }
+
+    // v2-2a: committed strokes carry engine-built geometry; previews do not, and
+    // the host keeps drawing its own wet ink.
+    #[test]
+    fn only_committed_items_carry_an_ink_path() {
+        let stroke = stroke_with(ToolType::Pen, StrokeStyle::pen("#111111", 4.0));
+
+        let committed = RenderItem::from_stroke(&stroke, false);
+        let path = committed.path_d.expect("committed pen ships a path");
+        assert!(path.starts_with('M'), "got {path}");
+        assert!(committed.path_fill, "a variable-width pen ribbon is filled");
+        assert!(committed.path_joins.is_some(), "a ribbon ships its join discs");
+
+        let preview = RenderItem::from_stroke(&stroke, true);
+        assert!(preview.path_d.is_none());
+        assert!(preview.path_joins.is_none());
+        assert!(!preview.path_fill);
+    }
+
+    // A constant-width stroke is a stroked centreline, not a filled outline, and
+    // the host must be told which without consulting the tool name.
+    #[test]
+    fn highlighter_ships_a_stroked_centreline() {
+        let mut style = StrokeStyle::highlighter("#FFF176", 18.0);
+        style.pressure_enabled = false;
+        let item = RenderItem::from_stroke(&stroke_with(ToolType::Highlighter, style), false);
+        assert!(item.path_d.is_some());
+        assert!(!item.path_fill);
+        assert!(item.path_joins.is_none());
+    }
+
+    // v2-2b: pencil appearance is host-rendered (feather stack under a grain
+    // mask), so the engine ships the grain identity rather than a path — and it
+    // pins the blend mode, which the host used to special-case by tool name.
+    #[test]
+    fn pencil_ships_a_grain_descriptor_instead_of_a_path() {
+        // Deliberately a style whose blend was left at the default.
+        let style = StrokeStyle::pen("#333333", 3.0);
+        assert_eq!(style.blend_mode, BlendMode::Normal);
+        let item = RenderItem::from_stroke(&stroke_with(ToolType::Pencil, style), false);
+
+        assert!(item.path_d.is_none(), "pencil geometry stays host-built");
+        assert_eq!(item.grain_seed.as_deref(), Some("stroke_1"));
+        assert_eq!(item.blend_mode, BlendMode::Multiply);
+
+        let pen = RenderItem::from_stroke(
+            &stroke_with(ToolType::Pen, StrokeStyle::pen("#111111", 4.0)),
+            false,
+        );
+        assert!(pen.grain_seed.is_none(), "only pencil is grained");
+        assert_eq!(pen.blend_mode, BlendMode::Normal);
     }
 }

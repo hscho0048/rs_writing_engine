@@ -547,12 +547,17 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64, feather: bool) -> 
 
 // --- tool dispatch ----------------------------------------------------------
 
-/// The fill/stroke geometry for one committed stroke, in the same branch order
-/// the frontend renderer uses. `joins` is empty for every non-ribbon tool.
+/// The geometry for one committed stroke, plus how the host is meant to paint
+/// it. `fill` distinguishes the two shapes a builder can produce: a filled
+/// outline (nonzero winding) or a centreline to be stroked at the item's width
+/// with round caps and joins. Without it the host would have to re-derive that
+/// from the tool name, which is exactly the knowledge this phase moves into the
+/// engine. `joins` is empty for every non-ribbon branch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InkPath {
     pub d: String,
     pub joins: String,
+    pub fill: bool,
 }
 
 pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Option<InkPath> {
@@ -568,6 +573,7 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
         (!d.is_empty()).then(|| InkPath {
             d,
             joins: String::new(),
+            fill: false,
         })
     };
 
@@ -577,10 +583,11 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
             Some(d) => Some(InkPath {
                 d,
                 joins: String::new(),
+                fill: true,
             }),
             None => stroked(&points),
         },
-        ToolType::Pen | ToolType::Ballpoint | ToolType::Pencil => {
+        ToolType::Pen | ToolType::Ballpoint => {
             if !stroke_has_width_variation(&points) {
                 return stroked(&points);
             }
@@ -588,10 +595,18 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
                 Some(ribbon) => Some(InkPath {
                     d: ribbon.d,
                     joins: ribbon.joins,
+                    fill: true,
                 }),
                 None => stroked(&points),
             }
         }
+        // Pencil is host-rendered and deliberately carries no path (v2-2b). Its
+        // look is the PENCIL_FEATHER_LAYERS stack under a paper-grain mask, so a
+        // bare ribbon would be neither what the host actually draws nor cheap to
+        // ship — three extra path pairs per stroke. The engine owns the grain
+        // identity instead (RenderItem::grain_seed), and `variable_width_ribbon`
+        // stays parity-gated so the geometry is ready if that ever ships.
+        //
         // Eraser leaves no ink; lasso is a marquee the host styles itself; shape
         // and text are not ribbon geometry.
         _ => None,
@@ -645,9 +660,14 @@ mod tests {
             RenderPoint { x: 20.0, y: 6.0, pressure: 0.9, width: 6.0, speed: 0.0, tilt_x: 0.0, tilt_y: 0.0, azimuth: 0.0, altitude: 0.0, twist: 0.0 },
         ];
         // Ribbon tools get join discs; the stroked tools never do.
-        assert!(!build_ink_path(&ToolType::Pen, 4.0, &varying).unwrap().joins.is_empty());
-        assert!(build_ink_path(&ToolType::Highlighter, 14.0, &varying).unwrap().joins.is_empty());
-        assert!(build_ink_path(&ToolType::FountainPen, 5.0, &varying).unwrap().joins.is_empty());
+        let pen = build_ink_path(&ToolType::Pen, 4.0, &varying).unwrap();
+        assert!(pen.fill && !pen.joins.is_empty());
+        let highlighter = build_ink_path(&ToolType::Highlighter, 14.0, &varying).unwrap();
+        assert!(!highlighter.fill && highlighter.joins.is_empty());
+        let fountain = build_ink_path(&ToolType::FountainPen, 5.0, &varying).unwrap();
+        assert!(fountain.fill && fountain.joins.is_empty());
         assert!(build_ink_path(&ToolType::Eraser, 4.0, &varying).is_none());
+        // Pencil is host-rendered: parity-gated builders, but no shipped path.
+        assert!(build_ink_path(&ToolType::Pencil, 4.0, &varying).is_none());
     }
 }

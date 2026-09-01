@@ -211,15 +211,19 @@ fn every_builder_matches_the_javascript_oracle_byte_for_byte() {
         }
 
         // The dispatcher has to pick the same branch the frontend renderer does.
+        // Pencil is the exception: its builders stay gated above, but v2-2b ships
+        // no pencil path (the host draws the feather stack under a grain mask).
         let built = build_ink_path(&tool_of(tool), case["width"].as_f64().expect("width") as f32, &render_points(case));
         match built {
             Some(path) => {
+                assert_ne!(tool, "pencil", "[{name}] pencil must not ship a path");
                 assert_eq!(path.d, expected["path_d"].as_str().expect("path_d"), "[{name}] build_ink_path d");
                 let expected_joins = expected["path_joins"].as_str().unwrap_or("");
                 assert_eq!(path.joins, expected_joins, "[{name}] build_ink_path joins");
+                assert_eq!(path.fill, kind != "stroked_path", "[{name}] build_ink_path fill");
             }
             None => assert!(
-                points.len() < 2,
+                tool == "pencil" || points.len() < 2,
                 "[{name}] build_ink_path returned nothing for a drawable stroke"
             ),
         }
