@@ -21,14 +21,28 @@ impl WritingEngine {
         Self::from_document(document)
     }
 
-    pub fn from_document(document: DocumentData) -> Self {
+    pub fn from_document(mut document: DocumentData) -> Self {
         reserve_stroke_sequence_after(
             document
                 .pages
                 .iter()
                 .flat_map(|page| page.strokes.iter().map(|stroke| stroke.stroke_id.as_str())),
         );
-        let search_index = search_index_from_document_pdf_text(&document);
+        // `pdf_text` blocks are derived from `page.pdf_text` below on every load, so
+        // they are no longer mirrored into the saved document. Documents written by
+        // older builds may still carry them; drop them once here so they can neither
+        // double-index nor shadow the freshly derived text.
+        document
+            .search_blocks
+            .retain(|block| block.block_id != PDF_TEXT_BLOCK_ID);
+        let mut search_index = search_index_from_document_pdf_text(&document);
+        // Saved OCR blocks go on top of the PDF-text seeding. They can no longer
+        // collide with it, nor with each other (they are mirrored from an index that
+        // already deduped on (page_id, block_id)), so a plain extend is enough and
+        // keeps opening a document linear in block count.
+        search_index
+            .entries
+            .extend(document.search_blocks.iter().cloned());
         let current_page_id = document
             .pages
             .first()
@@ -63,6 +77,11 @@ impl WritingEngine {
     }
 }
 
+/// Block id of the per-page search entry derived from a page's imported PDF text.
+/// Derived on load, never persisted — see `from_document` above and
+/// `WritingEngine::mirror_search_index_into_document`.
+pub(super) const PDF_TEXT_BLOCK_ID: &str = "pdf_text";
+
 fn search_index_from_document_pdf_text(document: &DocumentData) -> SearchIndex {
     let mut search_index = SearchIndex::default();
     for page in &document.pages {
@@ -76,7 +95,7 @@ fn search_index_from_document_pdf_text(document: &DocumentData) -> SearchIndex {
         };
         search_index.apply_ocr_result(OcrResult {
             page_id: page.page_id.clone(),
-            block_id: "pdf_text".to_string(),
+            block_id: PDF_TEXT_BLOCK_ID.to_string(),
             text: text.to_string(),
             confidence: 1.0,
             bbox: Rect::new(0.0, 0.0, page.width, page.height),

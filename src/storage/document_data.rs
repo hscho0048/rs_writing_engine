@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::page_data::PageData;
+use crate::search::handwriting_index::HandwritingIndexEntry;
 
 /// Metadata for one locally stored audio recording linked to this document.
 /// Audio bytes live in app storage on disk; the document JSON holds metadata
@@ -40,6 +41,12 @@ pub struct DocumentData {
     /// pre-audio documents loading unchanged.
     #[serde(default)]
     pub audio_recordings: Vec<AudioRecording>,
+    /// The document's search index, mirrored here so OCR text survives a restart:
+    /// the engine's live `SearchIndex` is memory-only, and only what `DocumentData`
+    /// carries reaches disk. `serde(default)` keeps documents saved before this
+    /// field loading with an empty index, exactly as they behaved before.
+    #[serde(default)]
+    pub search_blocks: Vec<HandwritingIndexEntry>,
 }
 
 impl DocumentData {
@@ -61,6 +68,7 @@ impl DocumentData {
             is_favorite: false,
             is_archived: false,
             audio_recordings: Vec::new(),
+            search_blocks: Vec::new(),
         }
     }
 

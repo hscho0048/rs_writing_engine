@@ -1,4 +1,5 @@
 use super::*;
+use writing_engine::search::handwriting_index::HandwritingIndexEntry;
 
 #[test]
 fn loaded_document_advances_generated_stroke_ids() {
@@ -94,6 +95,154 @@ fn ocr_result_is_searchable_with_location() {
     assert_eq!(results[0].page_id, "page_001");
     assert_eq!(results[0].bbox, Rect::new(10.0, 20.0, 200.0, 30.0));
     assert_eq!(results[0].match_ranges[0].start, 5);
+}
+
+#[test]
+fn ocr_results_survive_a_save_and_load_round_trip() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.apply_ocr_results(vec![
+        OcrResult {
+            page_id: "page_001".to_string(),
+            block_id: "local_ai_line_0".to_string(),
+            text: "handwritten first line".to_string(),
+            confidence: 0.81,
+            bbox: Rect::new(10.0, 20.0, 200.0, 30.0),
+            stroke_ids: vec!["stroke_001".to_string()],
+        },
+        OcrResult {
+            page_id: "page_001".to_string(),
+            block_id: "local_ai_line_1".to_string(),
+            text: "corrected second line".to_string(),
+            confidence: 1.0,
+            bbox: Rect::new(10.0, 60.0, 200.0, 30.0),
+            stroke_ids: vec!["stroke_002".to_string()],
+        },
+    ]);
+
+    let json = engine.save_document_json().expect("document should serialize");
+    let reloaded = WritingEngine::load_document_json(&json).expect("document should load");
+
+    let entries = &reloaded.search_index().entries;
+    assert_eq!(entries.len(), 2, "both OCR blocks must come back");
+    let corrected = entries
+        .iter()
+        .find(|entry| entry.block_id == "local_ai_line_1")
+        .expect("the corrected line must survive the round trip");
+    assert_eq!(corrected.text, "corrected second line");
+    assert_eq!(corrected.confidence, 1.0);
+    assert_eq!(corrected.stroke_ids, vec!["stroke_002".to_string()]);
+    assert_eq!(corrected.bbox, Rect::new(10.0, 60.0, 200.0, 30.0));
+    assert_eq!(reloaded.search_handwriting("corrected").len(), 1);
+}
+
+#[test]
+fn documents_saved_before_search_blocks_still_load() {
+    // A pre-change document file: no `search_blocks` key at all. It must load with
+    // an empty index instead of failing, which is exactly the old behavior.
+    let legacy = r#"{
+        "document_id": "document_001",
+        "title": "Notebook",
+        "pages": [],
+        "created_at": 0,
+        "updated_at": 0,
+        "storage_version": "1.0.0",
+        "source_pdf_id": null
+    }"#;
+
+    let engine = WritingEngine::load_document_json(legacy).expect("legacy document should load");
+
+    assert!(engine.search_index().entries.is_empty());
+    assert!(engine.document().search_blocks.is_empty());
+}
+
+#[test]
+fn pdf_text_is_derived_from_the_page_and_never_persisted() {
+    // `pdf_text` entries are re-seeded from `page.pdf_text` on every load, so saving
+    // them would store the text twice and let the stale copy shadow a later edit.
+    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    document.get_page_mut("page_001").unwrap().pdf_text =
+        Some("imported pdf paragraph".to_string());
+
+    let mut engine = WritingEngine::from_document(document);
+    engine.apply_ocr_result(OcrResult {
+        page_id: "page_001".to_string(),
+        block_id: "local_ai_line_0".to_string(),
+        text: "handwritten note".to_string(),
+        confidence: 0.9,
+        bbox: Rect::new(10.0, 20.0, 200.0, 30.0),
+        stroke_ids: vec!["stroke_001".to_string()],
+    });
+
+    assert_eq!(engine.search_handwriting("paragraph").len(), 1);
+    let saved: Vec<&str> = engine
+        .document()
+        .search_blocks
+        .iter()
+        .map(|block| block.block_id.as_str())
+        .collect();
+    assert_eq!(
+        saved,
+        vec!["local_ai_line_0"],
+        "only real OCR blocks may reach disk"
+    );
+
+    let json = engine.save_document_json().expect("document should serialize");
+    let reloaded = WritingEngine::load_document_json(&json).expect("document should load");
+
+    assert_eq!(reloaded.search_index().entries.len(), 2);
+    assert_eq!(
+        reloaded.search_handwriting("paragraph").len(),
+        1,
+        "the PDF text is re-derived on load, exactly once"
+    );
+    assert_eq!(reloaded.search_handwriting("handwritten").len(), 1);
+}
+
+#[test]
+fn legacy_persisted_pdf_text_blocks_do_not_double_index_on_load() {
+    // Builds before the mirror learned to skip derived entries wrote `pdf_text`
+    // blocks into `search_blocks`. Loading such a document must index the page once,
+    // let the freshly derived text win over the stored copy, and drop the stale
+    // block so the next save is clean.
+    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    document.get_page_mut("page_001").unwrap().pdf_text = Some("current pdf text".to_string());
+    document.search_blocks = vec![
+        HandwritingIndexEntry {
+            page_id: "page_001".to_string(),
+            block_id: "pdf_text".to_string(),
+            text: "stale pdf text".to_string(),
+            confidence: 1.0,
+            bbox: Rect::new(0.0, 0.0, 1080.0, 1920.0),
+            stroke_ids: Vec::new(),
+        },
+        HandwritingIndexEntry {
+            page_id: "page_001".to_string(),
+            block_id: "local_ai_line_0".to_string(),
+            text: "handwritten note".to_string(),
+            confidence: 0.9,
+            bbox: Rect::new(10.0, 20.0, 200.0, 30.0),
+            stroke_ids: vec!["stroke_001".to_string()],
+        },
+    ];
+
+    let engine = WritingEngine::from_document(document);
+
+    assert_eq!(engine.search_index().entries.len(), 2);
+    let pdf_hits = engine.search_handwriting("pdf text");
+    assert_eq!(pdf_hits.len(), 1, "the page must be indexed once, not twice");
+    assert_eq!(
+        pdf_hits[0].text, "current pdf text",
+        "the derived text must win over the persisted copy"
+    );
+    assert_eq!(engine.search_handwriting("handwritten").len(), 1);
+    assert!(
+        engine
+            .document()
+            .search_blocks
+            .iter()
+            .all(|block| block.block_id != "pdf_text"),
+        "re-saving a legacy document must drop its persisted pdf_text blocks"
+    );
 }
 
 #[test]
