@@ -66,6 +66,33 @@ handle covers open, set tool, draw, render and self-check. There is deliberately
 no `writing_engine_set_tool_style_json` for the single-document half: that
 surface is the one to shrink.
 
+## The path grammar is M/L/Q/Z/A, absolute, and `A` is always a circle
+
+`path_d` and `path_joins` are SVG path data, but only a five-command subset of
+it, and a host that parses them should reject the rest rather than guess:
+
+| command | args | producer | shape |
+|---|---|---|---|
+| `M` | 2 | every builder | subpath start |
+| `L` | 2 | `points_to_path` tail, ribbon quad corners | line |
+| `Q` | 4 | `points_to_path` midpoint curve | quadratic |
+| `Z` | 0 | every ribbon quad, every disc | close |
+| `A` | 7 | join and cap discs | circular half-arc |
+
+Every command is **absolute** — there are no relative (lowercase) forms — and
+numbers are formatted like JavaScript's `Number#toString`, so they can carry an
+exponent (`1e-5`): a parser must not mistake that `e` for a command. `A` is
+always a **circle**: `rx == ry` and the x-axis rotation is always 0, because the
+only producer is a join disc. An elliptical or rotated arc is a bug in the
+engine, not an input to handle.
+
+Hosts on a platform with a real SVG path parser (WPF `Geometry.Parse`, Canvas2D
+`Path2D`, Android `PathParser`) can hand the string straight over — note that
+the ribbons need **nonzero** winding, which several of those default away from.
+Hosts without one port `src/render/reference/path.rs`, which is this grammar and
+nothing wider: it panics on any other command, on a wrong argument count, and on
+an `A` that is not circular and unrotated. `canvases/python-qt` is a port of it.
+
 ## Every ink tool ships a path
 
 `RenderItem::path_d` is not optional per tool: every tool that puts ink on the
