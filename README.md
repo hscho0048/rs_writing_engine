@@ -96,6 +96,37 @@ writing_engine_free_string(packet_json);
 writing_engine_free(engine);
 ```
 
+`event_json` is one `InputEvent`. Most of its `Option` fields carry no serde
+default, so they are **required** — present with an explicit `null` where there
+is no value — and a missing one is a parse error, not a `None`:
+
+```json
+{"event_type": "pointer_down", "document_id": "document_001", "page_id": "page_001",
+ "pointer_id": 1, "pointer_type": "pen", "x": 120.0, "y": 300.0,
+ "pressure": 0.42, "tilt_x": 9.0, "tilt_y": -4.0,
+ "azimuth": null, "altitude": null, "twist": null,
+ "timestamp": 1000, "tool_type": "pen",
+ "scale": 1.0, "offset_x": 0.0, "offset_y": 0.0,
+ "contact_width": null, "contact_height": null, "is_primary": true}
+```
+
+Everything else on `InputEvent` (`buttons`, `eraser_mode`, `temporary_tool_type`,
+`allow_touch_drawing`, the audio fields, …) does default and may be omitted.
+`tool_type` is informational: see CONTRACT.md, "Active tool".
+
+Two things the ABI does not give an embedder, both deliberate and both easy to
+discover the hard way:
+
+* **No tool or style setter.** There is no `writing_engine_set_tool` /
+  `set_style` / `set_tool_style` (that last name is InkDesk's Tauri command, not
+  an export). Since `InputEvent::tool_type` cannot select the tool either, a host
+  confined to this ABI draws with the pen defaults. Pushing a tool means linking
+  the crate — see CONTRACT.md, "Naming".
+* **The two halves do not interoperate.** `writing_engine_render_page_rgba` takes
+  a `WorkspaceEngine*`, so a document opened with `writing_engine_create` cannot
+  be rendered by it; drive the workspace half (`writing_workspace_*`) if you want
+  pixels back.
+
 Every returned string is owned by the caller and must be released with
 `writing_engine_free_string`; byte buffers (PDF export) with
 `writing_engine_free_bytes`. Nothing unwinds across the ABI — every entry point

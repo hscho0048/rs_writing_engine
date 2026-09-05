@@ -23,11 +23,11 @@ every stroke. Both halves of that are gone.
 
 | State | Owner | Sync point | On disagreement |
 |---|---|---|---|
-| **Active tool** | engine | `set_tool` / `set_tool_style` (shell: `writing_engine_set_tool_style`), pushed when the user changes tools | Engine wins. `InputEvent::tool_type` is **informational** — read for haptic waveform selection and diagnostics, never to select the tool. An event naming a different tool changes nothing (`an_event_cannot_change_the_engines_tool`). A push that lands *during* a stroke takes effect on the NEXT stroke; see "a stroke owns its tool" below. |
-| **Tool style** (colour, width, opacity, pressure/tilt enable, smoothing, pressure sensitivity) | engine | `set_tool_style`, rAF-debounced on change; before a pen-down the host re-sends it if the last acknowledged push does not match what the UI shows, so a stroke never starts stale | Engine wins. A stroke commits with the style the engine held at *its* pen-down. `set_tool` resets style to that tool's defaults, so a host that calls it must follow with `set_style` — `writing_engine_set_tool_style` does both atomically, which is why it is the API the host actually calls. |
+| **Active tool** | engine | `set_tool`, pushed when the user changes tools (InkDesk's shell pushes it through its own `writing_engine_set_tool_style` Tauri command; see "Naming" below) | Engine wins. `InputEvent::tool_type` is **informational** — read for haptic waveform selection and diagnostics, never to select the tool. An event naming a different tool changes nothing (`an_event_cannot_change_the_engines_tool`). A push that lands *during* a stroke takes effect on the NEXT stroke; see "a stroke owns its tool" below. |
+| **Tool style** (colour, width, opacity, pressure/tilt enable, smoothing, pressure sensitivity) | engine | `set_style`, rAF-debounced on change; before a pen-down the host re-sends it if the last acknowledged push does not match what the UI shows, so a stroke never starts stale | Engine wins. A stroke commits with the style the engine held at *its* pen-down. `set_tool` resets style to that tool's defaults, so a host that calls it must follow with `set_style`. |
 | **Temporary tool** (stylus barrel button, eraser tip) | host, per event | `InputEvent::temporary_tool_type` / `temporary_tool_width` on every event of the affected stroke | Host wins, for that event only. This is genuinely per-event state — a button is held or it is not — and it is the one tool field the engine still obeys. The engine restores the canonical tool and style afterwards. |
 | **Eraser mode** (partial vs whole-stroke) | host, per event | `InputEvent::eraser_mode` | Host wins, always — the engine reads the field and never writes it. When a barrel-button eraser should also mean whole-stroke, it is the HOST that sets `eraser_mode: stroke` alongside `temporary_tool_type` (both of InkDesk's paths do: `apply_temporary_mapping`, `stylusButtonMapping`). Read for the whole stroke off the pen-down event, like the tool. |
-| **Eraser width** | engine | `set_tool_style` with `tool_type = eraser`; the temporary barrel eraser carries its own `temporary_tool_width` | Engine wins. The erase radius is `max(style.width, 12) / 2`. |
+| **Eraser width** | engine | `set_style` after `set_tool(Eraser)`; the temporary barrel eraser carries its own `temporary_tool_width` | Engine wins. The erase radius is `max(style.width, 12) / 2`. |
 | **Palm rejection: contact size** | engine | none — a fixed 32-unit contact threshold in `TouchBlocker::looks_like_palm` | Engine wins, always. Not configurable; it is a property of what a palm is, not a preference. |
 | **Palm rejection: pen-proximity window** | engine applies, host owns the value | `set_palm_rejection_ms` (shell: `writing_engine_set_palm_rejection_ms`), pushed on change | Engine wins. It sees a timestamp on every event, so it is the side that can answer "too soon after the pen lifted". The host keeps its own copy only for UI-level suppression (not starting a provisional finger stroke); if the two ever disagree, the engine's answer is the one that decides whether ink appears. |
 | **Gesture mode** (two-finger pan/zoom active) | engine | `set_gesture_mode`, pushed on change | Engine wins. Routes touch to `Gesture` instead of `Palm`. |
@@ -43,13 +43,28 @@ every stroke. Both halves of that are gone.
 | **Document lifecycle** (open, close, active document) | engine (`WorkspaceEngine`) | `open_document` / `close_document` / `set_active_document` | Engine wins. One workspace holds every open document; the host addresses them by `document_id`. |
 | **Audio session** | host, per event | `InputEvent::audio_session_id` / `audio_time_ms`, copied onto the stroke | Host wins. Only the host knows when a recording started. |
 
+## Naming: `set_tool_style` is not an engine API
+
+The table above says `set_tool` and `set_style` because those are the two methods
+`WritingEngine` has. `writing_engine_set_tool_style` is InkDesk's own Tauri
+command, which calls both in one lock so a tool change and the style it needs
+cannot interleave — the reason it exists, and the reason the shell never calls
+`set_tool` alone. It is not an engine method and **not** a C ABI export.
+
+Which matters, because the C ABI exports no tool or style setter at all:
+`ffi::native_bridge` has no `writing_engine_set_tool`, no `set_style`, no
+`set_palm_rejection_ms`. An embedder that reaches the engine only through that
+ABI draws with the pen defaults and cannot change tools, and cannot, because
+`InputEvent::tool_type` is informational (first row of the table). Pushing tool
+or style means linking the crate.
+
 ## A stroke owns its tool
 
 The ownership table says when state crosses. This says when it *takes effect*.
 
 A stroke's tool, style and eraser mode are decided at pointer down and hold
 until pointer up, cancel or leave. Nothing re-routes a stroke already in flight:
-not a `set_tool` / `set_tool_style` push, not `temporary_tool_type` appearing or
+not a `set_tool` / `set_style` push, not `temporary_tool_type` appearing or
 disappearing on a later event of the same stroke.
 
 That is not a restriction on the host — it may push whenever it likes, and the
