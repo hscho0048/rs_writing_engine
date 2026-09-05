@@ -132,6 +132,29 @@ It answers `{"ok":true}`. `set_tool` resets the style to that tool's defaults an
 push that lands mid-stroke applies to the next stroke, which is the engine's
 latch, not a special case here.
 
+### The per-tool default styles
+
+`style` is required, so an embedder that wants what `set_tool` alone would have
+given it has to send that style itself. These are those defaults (`tool::*::
+default_style`), and they are the styles a host must send to draw the same ink
+the reference renderer draws:
+
+| tool | color | width | opacity | blend | pressure | tilt | smoothing |
+|---|---|---|---|---|---|---|---|
+| `pen`, `ballpoint` | `#000000` | 2.0 | 1.0 | normal | yes | no | 0.08 |
+| `fountain_pen` | `#111111` | 5.0 | 1.0 | normal | yes | yes | 0.20 |
+| `pencil` | `#333333` | 3.0 | 0.82 | multiply | yes | yes | 0.12 |
+| `highlighter` | `#FFF176` | 18.0 | 0.45 | multiply | no | no | 0.12 |
+
+`is_highlighter` is true only for the highlighter; `pressure_sensitivity` is 1.0
+for all four. `ballpoint` shares the pen's preset — the two differ by tool, not
+by style.
+
+Getting one of these wrong is silent: the canvas draws plausible ink that simply
+is not the engine's, and the parity check reports it as a colour and coverage
+difference rather than as a style mismatch. If you want the engine's own answer
+rather than a copy of this table, link the crate and call `set_tool`.
+
 It is on the workspace half only, and that is enough: the same
 `WorkspaceEngine*` is what `writing_engine_render_page_rgba` takes, so one handle
 covers open, set tool, draw, render and self-check without leaving the ABI. The

@@ -66,6 +66,33 @@ handle covers open, set tool, draw, render and self-check. There is deliberately
 no `writing_engine_set_tool_style_json` for the single-document half: that
 surface is the one to shrink.
 
+## Pencil is the one tool a host cannot draw from the packet
+
+The ownership table says the engine owns ink geometry and the host "draws the
+path it is given and does not rebuild it". For pencil there is no path to draw:
+`build_ink_path` returns `None` for it by design, because its look is a feather
+stack under a host-owned grain texture rather than one ribbon. So the two halves
+of that row cannot both be satisfied — a host must rebuild the geometry the
+contract tells it not to rebuild, and the rebuild cannot come out right.
+
+Measured, on `canvases/_shared/events/pencil.json`: the reference renderer's
+pencil ends at page x ≈ 534, while the last `render_point` the packet carries is
+at x = 540, and `bounding_box` (width-inflated from the raw points) reaches
+542.4. The six units are arc-length resampling and end tapering, both of which
+happen inside `variable_width_ribbon` after `render_points` is handed over.
+Nothing in the packet reports them, so a host reconstructing the footprint from
+`render_points` overshoots the ink by half a stroke width or more at each end.
+
+A Rust host can call `render::ink_path::variable_width_ribbon` and match exactly;
+that is what `canvases/rust-direct2d` does. **A host on the C ABI cannot** — the
+builder is not exported, and porting it would be the host reimplementing ink
+geometry, which is the thing this row exists to prevent.
+
+Until the engine ships pencil a footprint path (the honest fix: it already builds
+that ribbon for the reference renderer), pencil parity for a non-Rust host is
+approximate, and `canvases/_shared/check.sh` gates it on bounding box and
+coverage only.
+
 ## A stroke owns its tool
 
 The ownership table says when state crosses. This says when it *takes effect*.
