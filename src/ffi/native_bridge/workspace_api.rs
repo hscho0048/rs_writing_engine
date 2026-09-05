@@ -133,15 +133,24 @@ pub unsafe extern "C" fn writing_workspace_search_all_json(
 
 /// The body of `writing_workspace_set_tool_style_json`.
 ///
-/// A whole `StrokeStyle`, not the Tauri command's colour/width plus a fistful of
-/// optional overrides: those overrides exist because Tauri commands take named
-/// arguments and InkDesk's toolbar wants to nudge one field, and the per-tool
-/// presets they start from (`style_for_tool`) are that shell's UI policy, not
-/// the engine's. A C caller sends the style it wants.
+/// A whole `StrokeStyle` when one is sent, not the Tauri command's colour/width
+/// plus a fistful of optional overrides: those overrides exist because Tauri
+/// commands take named arguments and InkDesk's toolbar wants to nudge one field,
+/// and the per-tool presets they start from (`style_for_tool`) are that shell's
+/// UI policy, not the engine's. A C caller sends the style it wants.
 #[derive(serde::Deserialize)]
 struct ToolStyleRequest {
     tool: ToolType,
-    style: StrokeStyle,
+    /// Optional, and absent is the common case: it means "whatever `set_tool`
+    /// alone would have given me", i.e. this tool's engine defaults. Requiring
+    /// it made every embedder carry a copy of those defaults — a table it could
+    /// only get right by reading engine source, and getting one wrong drew
+    /// believable ink that was not the engine's (canvases/csharp-wpf shipped
+    /// pen's preset as the fountain pen's and the parity check reported it as a
+    /// colour and coverage drift). The engine owns the defaults; a host that has
+    /// no opinion should not have to restate them.
+    #[serde(default)]
+    style: Option<StrokeStyle>,
     /// Optional, because it is a per-device host preference on a different
     /// schedule from the toolbar — absent means "leave it alone", not "zero it".
     #[serde(default)]
@@ -154,15 +163,22 @@ struct ToolStyleRequest {
 /// "Active tool"), so before this a host confined to `writing_engine.h` drew
 /// with the pen defaults for the life of the process and could not change tools.
 ///
-/// `json` is `{"tool": ToolType, "style": StrokeStyle, "palm_rejection_ms"?: u32}`.
+/// `json` is `{"tool": ToolType, "style"?: StrokeStyle, "palm_rejection_ms"?: u32}`.
 /// Answers `{"ok":true}` or `{"error": "…"}`.
 ///
-/// Mirrors the shell's `writing_engine_set_tool_style` Tauri command: `set_tool`
-/// then `set_style`, in that order and against the same borrow, because
-/// `set_tool` RESETS the style to that tool's defaults — the other order would
-/// throw away everything the caller just sent. Nothing here special-cases a push
-/// that lands mid-stroke: the engine's latch already gives the stroke in flight
-/// the style it started with, and this one to the next stroke.
+/// **`style` is optional.** `{"tool":"pencil"}` selects the pencil with the
+/// engine's own pencil defaults, which is what `set_tool` means and what a host
+/// with no opinion about colour and width wants. Send a `style` to override
+/// them.
+///
+/// With a style it mirrors the shell's `writing_engine_set_tool_style` Tauri
+/// command: `set_tool` then `set_style`, in that order and against the same
+/// borrow, because `set_tool` RESETS the style to that tool's defaults — the
+/// other order would throw away everything the caller just sent. Without one it
+/// is `set_tool` and nothing else, so those defaults are exactly what survives.
+/// Nothing here special-cases a push that lands mid-stroke: the engine's latch
+/// already gives the stroke in flight the style it started with, and this one to
+/// the next stroke.
 ///
 /// Workspace-only on purpose. `writing_engine_render_page_rgba` takes the same
 /// `WorkspaceEngine*`, so a canvas that opens a document with
@@ -199,7 +215,9 @@ pub unsafe extern "C" fn writing_workspace_set_tool_style_json(
             return string_to_c(error_json(&format!("document not found: {document_id}")));
         };
         engine.set_tool(request.tool);
-        engine.set_style(request.style);
+        if let Some(style) = request.style {
+            engine.set_style(style);
+        }
         if let Some(milliseconds) = request.palm_rejection_ms {
             engine.set_palm_rejection_ms(milliseconds);
         }

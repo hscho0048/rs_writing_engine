@@ -120,7 +120,15 @@ Everything else on `InputEvent` (`buttons`, `eraser_mode`, `temporary_tool_type`
 `tool_type` is informational: see CONTRACT.md, "Active tool".
 
 Since `tool_type` cannot select the tool, the tool has to be pushed, and
-`writing_workspace_set_tool_style_json(workspace, document_id, json)` is how:
+`writing_workspace_set_tool_style_json(workspace, document_id, json)` is how.
+**`style` is optional**, and leaving it out is the common case — it means
+"whatever `set_tool` alone would give me", i.e. that tool's engine defaults:
+
+```json
+{"tool": "pencil"}
+```
+
+Send a style only to override them:
 
 ```json
 {"tool": "highlighter",
@@ -131,18 +139,18 @@ Since `tool_type` cannot select the tool, the tool has to be pushed, and
  "palm_rejection_ms": 250}
 ```
 
-It answers `{"ok":true}`. `set_tool` resets the style to that tool's defaults and
-`set_style` overwrites it, both inside the one call, so `style` is what survives;
+It answers `{"ok":true}`. With a style, `set_tool` resets to that tool's defaults
+and `set_style` overwrites, both inside the one call, so `style` is what
+survives; without one it is `set_tool` and nothing else, so the defaults are;
 `palm_rejection_ms` is optional and absent leaves the current window alone. A
 push that lands mid-stroke applies to the next stroke, which is the engine's
 latch, not a special case here.
 
 ### The per-tool default styles
 
-`style` is required, so an embedder that wants what `set_tool` alone would have
-given it has to send that style itself. These are those defaults (`tool::*::
-default_style`), and they are the styles a host must send to draw the same ink
-the reference renderer draws:
+These are what a bare `{"tool": …}` push selects (`tool::*::default_style`).
+An embedder does not need to send them — that is the point of `style` being
+optional — so this table is for reading, not for copying into a host:
 
 | tool | color | width | opacity | blend | pressure | tilt | smoothing |
 |---|---|---|---|---|---|---|---|
@@ -155,10 +163,12 @@ the reference renderer draws:
 for all four. `ballpoint` shares the pen's preset — the two differ by tool, not
 by style.
 
-Getting one of these wrong is silent: the canvas draws plausible ink that simply
-is not the engine's, and the parity check reports it as a colour and coverage
-difference rather than as a style mismatch. If you want the engine's own answer
-rather than a copy of this table, link the crate and call `set_tool`.
+A host that copies them instead of omitting `style` is taking on a table it can
+only get right by reading engine source, and getting one wrong is silent: the
+canvas draws plausible ink that simply is not the engine's, and the parity check
+reports it as a colour and coverage difference rather than as a style mismatch.
+`canvases/csharp-wpf` shipped pen's preset as the fountain pen's exactly that
+way. Omit `style`.
 
 It is on the workspace half only, and that is enough: the same
 `WorkspaceEngine*` is what `writing_engine_render_page_rgba` takes, so one handle

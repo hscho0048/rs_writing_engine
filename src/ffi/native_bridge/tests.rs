@@ -159,6 +159,108 @@ fn null_engine_is_reported_as_json_without_unwinding() {
     unsafe { writing_engine_free(engine) };
 }
 
+/// Draw one short stroke and return the committed item.
+fn commit_a_stroke(workspace: *mut crate::engine::workspace_engine::WorkspaceEngine) -> serde_json::Value {
+    let mut committed = serde_json::Value::Null;
+    for (event_type, x, timestamp) in [
+        ("pointer_down", 40.0, 1),
+        ("pointer_move", 90.0, 2),
+        ("pointer_up", 140.0, 3),
+    ] {
+        let event = CString::new(format!(
+            r#"{{"event_type":"{event_type}","document_id":"doc","page_id":"page_001","pointer_id":1,"pointer_type":"pen","x":{x},"y":40.0,"pressure":0.6,"timestamp":{timestamp},"scale":1.0,"offset_x":0.0,"offset_y":0.0,"is_primary":true}}"#
+        ))
+        .unwrap();
+        let packet: serde_json::Value = serde_json::from_str(&unsafe {
+            take_string(writing_workspace_handle_pointer_event_json(
+                workspace,
+                event.as_ptr(),
+            ))
+        })
+        .unwrap();
+        if let Some(item) = packet["render_items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["is_preview"] == false))
+        {
+            committed = item.clone();
+        }
+    }
+    committed
+}
+
+// `style` is optional, and absent means "what `set_tool` alone gives me": that
+// tool's engine defaults. Requiring it made every embedder carry a copy of the
+// preset table, which it could only get right by reading engine source — and a
+// wrong copy drew believable ink that was not the engine's. So a bare tool push
+// has to land the engine's own width, not the caller's guess and not the width
+// the previous push left behind.
+#[test]
+fn workspace_c_abi_takes_a_tool_with_no_style_and_uses_that_tools_defaults() {
+    let workspace = writing_workspace_create();
+    let document_id = CString::new("doc").unwrap();
+    unsafe {
+        take_string(writing_workspace_open_new_document(
+            workspace,
+            document_id.as_ptr(),
+            ptr::null(),
+            1080.0,
+            1920.0,
+        ))
+    };
+
+    // A style first, so "absent" cannot pass by leaving earlier state in place:
+    // the width below is neither the pencil's preset nor the engine's opening one.
+    let seeded = CString::new(
+        r##"{"tool": "pen", "style": {"color": "#ABCDEF", "width": 11.5, "opacity": 1.0,
+             "blend_mode": "normal", "is_highlighter": false, "pressure_enabled": false,
+             "tilt_enabled": false, "smoothing_level": 0.0}}"##,
+    )
+    .unwrap();
+    unsafe {
+        take_string(writing_workspace_set_tool_style_json(
+            workspace,
+            document_id.as_ptr(),
+            seeded.as_ptr(),
+        ))
+    };
+    assert_eq!(commit_a_stroke(workspace)["width"], 11.5, "the seed did not take");
+
+    // No `style` key at all.
+    let bare = CString::new(r#"{"tool": "pencil"}"#).unwrap();
+    assert_eq!(
+        unsafe {
+            take_string(writing_workspace_set_tool_style_json(
+                workspace,
+                document_id.as_ptr(),
+                bare.as_ptr(),
+            ))
+        },
+        r#"{"ok":true}"#
+    );
+    let committed = commit_a_stroke(workspace);
+    let defaults = crate::tool::pencil_tool::default_style();
+    assert_eq!(committed["tool_type"], "pencil", "got {committed}");
+    assert_eq!(committed["width"], defaults.width, "got {committed}");
+    assert_eq!(committed["color"], defaults.color, "got {committed}");
+    assert_eq!(committed["opacity"], defaults.opacity, "got {committed}");
+
+    // `palm_rejection_ms` still rides along without a style.
+    let window = CString::new(r#"{"tool": "pen", "palm_rejection_ms": 120}"#).unwrap();
+    unsafe {
+        take_string(writing_workspace_set_tool_style_json(
+            workspace,
+            document_id.as_ptr(),
+            window.as_ptr(),
+        ))
+    };
+    assert_eq!(
+        unsafe { workspace.as_ref() }.unwrap().engine("doc").unwrap().palm_rejection_ms(),
+        120
+    );
+
+    unsafe { writing_workspace_free(workspace) };
+}
+
 // The gap `writing_workspace_set_tool_style_json` exists to close: before it, a
 // host confined to the C ABI drew with the pen defaults forever, because
 // `InputEvent::tool_type` is informational and there was nothing else to say.
