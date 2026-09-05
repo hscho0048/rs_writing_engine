@@ -16,6 +16,12 @@ default = []
 # Tauri build must not grow a rasterizer it never calls.
 reference-renderer = ["dep:tiny-skia"]
 
+# The web embedding path, off by default. Mirrors the C ABI's workspace surface
+# 1:1 — JSON in, JSON out — for hosts that cannot dlopen a cdylib. Added because
+# canvases/web-ts is a real web host asking for it; it stays as small as that
+# host needs and grows only when another one does.
+wasm = ["dep:wasm-bindgen"]
+
 # Only buildable with the renderer it drives, so `cargo check --all-targets`
 # without the feature skips it instead of failing on a missing module.
 [[example]]
@@ -34,6 +40,10 @@ bincode = "1.3"
 # rasterizer: a port of the Skia subset Chromium rasterizes committed ink with,
 # so the reference and the real host antialias the same shapes the same way.
 tiny-skia = { version = "0.12", optional = true }
+
+# Web embedding only (feature `wasm`). Generates the JS glue that moves JSON
+# strings across the wasm boundary; nothing else in the crate knows about it.
+wasm-bindgen = { version = "0.2", optional = true }
 
 # Release tuning for hot paths (serialization, stroke building, render packet
 # generation): cross-crate inlining via thin LTO + a single codegen unit.
