@@ -1,5 +1,5 @@
 ﻿use super::WritingEngine;
-use crate::geometry::{Point, Rect};
+use crate::geometry::{clamp_dimension, clamp_ratio, Point, Rect};
 use crate::history::command::Command;
 use crate::render::render_packet::RenderPacket;
 use crate::selection::selection_transform::{scale_stroke, translate_stroke};
@@ -21,7 +21,7 @@ impl WritingEngine {
         &self.current_tool
     }
 
-    fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
+    pub(super) fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
         match tool_type {
             ToolType::Pen | ToolType::Ballpoint => pen_tool::default_style(),
             ToolType::FountainPen => fountain_pen_tool::default_style(),
@@ -37,7 +37,18 @@ impl WritingEngine {
         }
     }
 
-    pub fn set_style(&mut self, style: StrokeStyle) {
+    /// Push the style new strokes are drawn with. The numeric fields are clamped
+    /// because they arrive over IPC as host floats: a non-finite width would
+    /// reach the ink path through every per-point width and through the stroke's
+    /// bounding box, where it is a hang rather than a wide stroke.
+    ///
+    /// A style pushed while a stroke is in flight applies to the NEXT stroke;
+    /// the one being drawn keeps what it started with (see `ActiveStroke`).
+    pub fn set_style(&mut self, mut style: StrokeStyle) {
+        style.width = clamp_dimension(style.width, StrokeStyle::default().width).max(0.1);
+        style.opacity = clamp_ratio(style.opacity, 0.0, 1.0, 1.0);
+        style.smoothing_level = clamp_ratio(style.smoothing_level, 0.0, 1.0, 0.0);
+        style.pressure_sensitivity = clamp_ratio(style.pressure_sensitivity, 0.0, 3.0, 1.0);
         self.current_style = style;
     }
 

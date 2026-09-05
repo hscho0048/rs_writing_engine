@@ -1,6 +1,6 @@
 use super::constructors::PDF_TEXT_BLOCK_ID;
-use super::WritingEngine;
-use crate::geometry::Point;
+use super::{ActiveStroke, WritingEngine};
+use crate::geometry::{clamp_coordinate, clamp_dimension, Point};
 use crate::input::input_event::{InputEvent, InputEventType, PointerType};
 use crate::input::touch_blocker::{InputDisposition, TouchBlocker};
 use crate::pdf::pdf_export_model::PdfExportOptions;
@@ -15,8 +15,17 @@ use crate::tool::tool_type::ToolType;
 use crate::transform::coordinate_mapper::screen_to_page;
 
 impl WritingEngine {
+    /// Event coordinates in page space, clamped into the finite range.
+    ///
+    /// This is the single choke point where host coordinates become engine
+    /// geometry, so it is where they are made safe: `x`/`y` arrive as JSON
+    /// floats over IPC, and serde parses an out-of-range literal such as `1e39`
+    /// into `f32::INFINITY` rather than failing. An infinite coordinate does not
+    /// draw a big stroke — it hangs the ink path resampler forever, under the
+    /// host's single engine mutex. See [`clamp_coordinate`].
     pub(super) fn to_page_point(&self, event: &InputEvent) -> Point {
-        screen_to_page(event.x, event.y, self.viewport)
+        let point = screen_to_page(event.x, event.y, self.viewport);
+        Point::new(clamp_coordinate(point.x), clamp_coordinate(point.y))
     }
 
     pub(super) fn empty_event_packet(&self, event: &InputEvent) -> RenderPacket {
@@ -38,10 +47,64 @@ impl WritingEngine {
         None
     }
 
-    pub(super) fn apply_temporary_style_overrides(&mut self, event: &InputEvent) {
-        if let Some(width) = event.temporary_tool_width {
-            self.current_style.width = width.max(0.1);
+    /// The tool+style a stroke beginning with this event would use: the
+    /// per-event stylus remap if there is one (which brings its own tool
+    /// defaults, exactly as `set_tool` would, then the host's width override),
+    /// otherwise the engine's canonical pair.
+    fn stroke_tool_at_start(&self, event: &InputEvent) -> ActiveStroke {
+        let eraser_mode = event.eraser_mode.clone();
+        match Self::temporary_tool_for_event(event) {
+            Some(tool) => {
+                let mut style = Self::default_style_for_tool(&tool);
+                if let Some(width) = event.temporary_tool_width {
+                    style.width = clamp_dimension(width, style.width).max(0.1);
+                }
+                ActiveStroke {
+                    tool,
+                    style,
+                    eraser_mode,
+                }
+            }
+            None => ActiveStroke {
+                tool: self.current_tool.clone(),
+                style: self.current_style.clone(),
+                eraser_mode,
+            },
         }
+    }
+
+    /// Resolve which tool handles this event, and latch it on pen-down.
+    ///
+    /// A stroke already in flight keeps the tool it started with — see
+    /// [`ActiveStroke`] for why. Events arriving with no stroke in flight (a
+    /// stray move, a hover) resolve per event, which is what every event did
+    /// before the latch existed.
+    fn latch_stroke_tool(&mut self, event: &InputEvent) -> ActiveStroke {
+        if matches!(event.event_type, InputEventType::PointerDown) {
+            let starting = self.stroke_tool_at_start(event);
+            self.active_stroke = Some(starting.clone());
+            return starting;
+        }
+        match &self.active_stroke {
+            Some(active) => active.clone(),
+            None => self.stroke_tool_at_start(event),
+        }
+    }
+
+    /// Drop the stroke under the pointer and tell the host it is gone.
+    ///
+    /// The engine used to answer a cancel with an empty packet, which the host
+    /// cannot tell apart from "nothing happened" — so the wet preview it had
+    /// been drawing stayed on screen as a ghost. `discarded_stroke_ids` names
+    /// the preview items that must be dropped. Cancel still DISCARDS rather
+    /// than commits; see CONTRACT.md.
+    fn discard_active_stroke(&mut self, event: &InputEvent) -> RenderPacket {
+        self.active_eraser_positions.remove(&event.pointer_id);
+        let Some(builder) = self.active_stroke_builder.take() else {
+            return self.empty_current_page_packet();
+        };
+        let (page_id, stroke_id, bounds) = builder.discarded_preview();
+        RenderPacket::discard(page_id, vec![stroke_id], vec![bounds], self.bump_revision())
     }
 
     pub fn handle_pointer_event(&mut self, event: InputEvent) -> RenderPacket {
@@ -71,25 +134,35 @@ impl WritingEngine {
         // the canonical tool+style, changed only through `set_tool` /
         // `set_style` (the shell's `writing_engine_set_tool_style` does both
         // atomically). `event.tool_type` survives as informational metadata for
-        // haptics and diagnostics; `event.temporary_tool_type` below is a
-        // different field and is still authoritative, because a stylus-button
-        // remap is per-event by nature.
-        let base_tool = self.current_tool.clone();
-        let base_style = self.current_style.clone();
-        let temporary_tool = Self::temporary_tool_for_event(&event);
-        if let Some(tool_type) = temporary_tool.clone() {
-            self.set_tool(tool_type);
-            self.apply_temporary_style_overrides(&event);
-        }
+        // haptics and diagnostics.
+        //
+        // `event.temporary_tool_type` is a different field and still decides the
+        // tool — but only at pen-down, like every other tool source. Once a
+        // stroke is in flight the tool it started with owns it to the end
+        // (`latch_stroke_tool`), so neither a barrel button pressed mid-stroke
+        // nor a `set_tool` from the host can re-route a stroke already being
+        // drawn. The canonical pair is restored below, so a host push during a
+        // stroke lands on the next one.
+        let canonical_tool = self.current_tool.clone();
+        let canonical_style = self.current_style.clone();
+        let active = self.latch_stroke_tool(&event);
+        self.current_tool = active.tool;
+        self.current_style = active.style;
+        // The eraser handler reads this off the event, so the latched value is
+        // written back onto it rather than threaded through a second argument.
+        let mut event = event;
+        event.eraser_mode = active.eraser_mode;
+        let ends_stroke = matches!(
+            event.event_type,
+            InputEventType::PointerUp | InputEventType::PointerCancel | InputEventType::PointerLeave
+        );
 
         let packet = match &event.event_type {
             // Hover produces no feedback engine-side (any hover cursor is the
             // shell's job); acknowledge with an empty packet.
             InputEventType::PointerHover => self.empty_event_packet(&event),
             InputEventType::PointerLeave | InputEventType::PointerCancel => {
-                self.active_stroke_builder = None;
-                self.active_eraser_positions.remove(&event.pointer_id);
-                self.empty_current_page_packet()
+                self.discard_active_stroke(&event)
             }
             _ if self.current_tool.is_writing_tool() => self.handle_writing_event(event),
             _ if matches!(self.current_tool, ToolType::Shape) => self.handle_shape_event(event),
@@ -99,10 +172,11 @@ impl WritingEngine {
             _ => self.empty_current_page_packet(),
         };
 
-        if temporary_tool.is_some() {
-            self.current_tool = base_tool;
-            self.current_style = base_style;
+        if ends_stroke {
+            self.active_stroke = None;
         }
+        self.current_tool = canonical_tool;
+        self.current_style = canonical_style;
 
         packet
     }

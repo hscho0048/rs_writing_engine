@@ -23,7 +23,7 @@ pub fn js_round(value: f64) -> f64 {
     if value > 0.0 && value < 0.5 {
         return 0.0;
     }
-    if value < 0.0 && value >= -0.5 {
+    if (-0.5..0.0).contains(&value) {
         return -0.0;
     }
     // Exact for |value| < 2^52, which is the only range that reaches here with a

@@ -84,6 +84,22 @@ impl std::fmt::Debug for TessellationCache {
     }
 }
 
+/// One stroke, ready to draw.
+///
+/// **Every geometric field is in page coordinates** — the same space
+/// `InputEvent::x`/`y` map into, with the page's own origin at (0, 0) and no
+/// viewport scale applied. That holds for `render_points`, `bounding_box`,
+/// `path_d` and `path_joins`, and it holds identically however the item was
+/// produced: a fresh commit, a full-page rebuild, an undo, an eraser split, a
+/// lasso transform. A host that draws into a surface with a different origin
+/// (a per-stroke bitmap, say) must move its own transform rather than rebasing
+/// the points, because `path_d` is one opaque string and cannot be rebased.
+///
+/// The one field that is not whole-stroke is `render_points`: when
+/// `points_start` is `Some`, the item carries only the stroke's changed tail
+/// from that index onward, while `bounding_box` still describes the WHOLE
+/// stroke. That combination is what lets a host append points to a wet preview
+/// and still know the region to repaint.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderItem {
     pub stroke_id: String,
@@ -92,13 +108,18 @@ pub struct RenderItem {
     pub width: f32,
     pub opacity: f32,
     pub blend_mode: BlendMode,
-    /// Preview packets may carry only the changed tail of a stroke.
+    /// Index into the stroke's full point list that `render_points` starts at,
+    /// when this item carries only the changed tail. `None` means whole stroke.
     // No `skip_serializing_if`: the packet now travels over bincode (#9c), a
     // non-self-describing format where an omitted field desyncs the decoder.
     #[serde(default)]
     pub points_start: Option<usize>,
+    /// Tessellated centreline in PAGE coordinates, each point carrying its
+    /// effective width. The whole stroke unless `points_start` says otherwise.
     #[serde(default)]
     pub render_points: Vec<RenderPoint>,
+    /// The WHOLE stroke's bounds in page coordinates, width-inflated — even on a
+    /// tail-only item, so the host always knows the full region to repaint.
     pub bounding_box: Rect,
     pub is_preview: bool,
     pub layer: RenderLayerKind,
@@ -111,19 +132,20 @@ pub struct RenderItem {
     /// Typed text content for text-layer items (mirrors `Stroke.text`).
     #[serde(default)]
     pub text: Option<String>,
-    /// v2-2a: engine-built SVG path data for the stroke's ink, byte-identical to
-    /// what the frontend's JS ribbon builder produces (see `render::ink_path`).
-    /// `None` for previews (the host owns wet ink) and for tools that draw no
-    /// ribbon (eraser, lasso, shape, text).
+    /// v2-2a: engine-built SVG path data for the stroke's ink, in PAGE
+    /// coordinates, byte-identical to what the frontend's JS ribbon builder
+    /// produces (see `render::ink_path`). `None` for previews (the host owns wet
+    /// ink) and for tools that draw no ribbon (eraser, lasso, shape, text).
     ///
     /// No `skip_serializing_if`, for the same reason `points_start` has none: the
     /// packet travels over bincode, a non-self-describing format where an omitted
     /// field desyncs the decoder. `None` costs one tag byte.
     #[serde(default)]
     pub path_d: Option<String>,
-    /// The ribbon's round joins and end caps, a separate filled path so its
-    /// nonzero winding never interacts with the quads'. `None` for the
-    /// constant-width and fountain-nib branches, which emit a single path.
+    /// The ribbon's round joins and end caps in page coordinates, a separate
+    /// filled path so its nonzero winding never interacts with the quads'.
+    /// `None` for the constant-width and fountain-nib branches, which emit a
+    /// single path.
     #[serde(default)]
     pub path_joins: Option<String>,
     /// How to paint `path_d`: filled with nonzero winding when true, otherwise

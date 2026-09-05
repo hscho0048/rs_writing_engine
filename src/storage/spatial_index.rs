@@ -8,7 +8,22 @@ use crate::stroke::stroke::Stroke;
 // of cells; 256 keeps the grid small while still pruning most strokes per query.
 const CELL_SIZE: f32 = 256.0;
 
+/// Most cells one rectangle may be expanded into, whether that is a stroke being
+/// indexed or a region being queried.
+///
+/// 1024 cells is a 32x32 block — roughly 8000x8000 page units, or a stroke
+/// spanning dozens of pages, so nothing a person draws comes close. The cap is
+/// not about typical cost, it is about the worst case being finite: cell counts
+/// grow with the AREA of a bounding box, so a selection dragged to the scale
+/// clamp four times running (a legal gesture, all coordinates finite) reaches
+/// ~1e7 cells and the next eraser tap never returns. Rectangles past the cap are
+/// not gridded at all — they fall back to being scanned linearly, which is
+/// correct because `candidates` only promises a superset.
+const MAX_CELLS_PER_RECT: i64 = 1024;
+
 fn cell_bounds(rect: &Rect) -> (i32, i32, i32, i32) {
+    // `as i32` saturates, so a non-finite or astronomically large edge lands on
+    // an i32 bound rather than wrapping; `cell_span` then rejects the range.
     let to_cell = |value: f32| (value / CELL_SIZE).floor() as i32;
     (
         to_cell(rect.x),
@@ -18,16 +33,39 @@ fn cell_bounds(rect: &Rect) -> (i32, i32, i32, i32) {
     )
 }
 
+/// Cell count of a `cell_bounds` range, or `None` when it exceeds
+/// [`MAX_CELLS_PER_RECT`]. Computed in `i64` because the i32 range spans more
+/// cells than an i32 can count.
+fn cell_span(x0: i32, y0: i32, x1: i32, y1: i32) -> Option<i64> {
+    let columns = i64::from(x1) - i64::from(x0) + 1;
+    let rows = i64::from(y1) - i64::from(y0) + 1;
+    if columns <= 0 || rows <= 0 {
+        return Some(0);
+    }
+    let cells = columns.saturating_mul(rows);
+    (cells <= MAX_CELLS_PER_RECT).then_some(cells)
+}
+
 /// Grid cell coordinate → indices of strokes whose bounding box overlaps that cell.
-type Grid = HashMap<(i32, i32), Vec<usize>>;
+#[derive(Default)]
+struct Grid {
+    cells: HashMap<(i32, i32), Vec<usize>>,
+    /// Strokes too large to grid (see [`MAX_CELLS_PER_RECT`]). Returned by every
+    /// query, so the caller's exact geometry test still sees them.
+    oversized: Vec<usize>,
+}
 
 fn build(strokes: &[Stroke]) -> Grid {
-    let mut grid: Grid = HashMap::new();
+    let mut grid = Grid::default();
     for (index, stroke) in strokes.iter().enumerate() {
         let (x0, y0, x1, y1) = cell_bounds(&stroke.bounding_box);
+        if cell_span(x0, y0, x1, y1).is_none() {
+            grid.oversized.push(index);
+            continue;
+        }
         for cx in x0..=x1 {
             for cy in y0..=y1 {
-                grid.entry((cx, cy)).or_default().push(index);
+                grid.cells.entry((cx, cy)).or_default().push(index);
             }
         }
     }
@@ -50,10 +88,15 @@ impl SpatialIndex {
         let mut slot = self.0.borrow_mut();
         let grid = slot.get_or_insert_with(|| build(strokes));
         let (x0, y0, x1, y1) = cell_bounds(region);
-        let mut indices = Vec::new();
+        // A query region too large to walk cell by cell answers with every
+        // stroke: a linear scan is the fallback, and still a superset.
+        if cell_span(x0, y0, x1, y1).is_none() {
+            return (0..strokes.len()).collect();
+        }
+        let mut indices = grid.oversized.clone();
         for cx in x0..=x1 {
             for cy in y0..=y1 {
-                if let Some(cell) = grid.get(&(cx, cy)) {
+                if let Some(cell) = grid.cells.get(&(cx, cy)) {
                     indices.extend_from_slice(cell);
                 }
             }
@@ -127,5 +170,43 @@ mod tests {
         strokes.remove(0);
         index.invalidate();
         assert_eq!(index.candidates(&Rect::new(880.0, 880.0, 60.0, 60.0), &strokes), vec![0]);
+    }
+
+    // Cell counts grow with the AREA of a bounding box, so a stroke scaled to a
+    // few hundred thousand units across is millions of cells and the build never
+    // returns. It must be answered by a linear fallback instead — and still be
+    // found, because `candidates` promises a superset.
+    #[test]
+    fn an_oversized_stroke_falls_back_to_a_linear_scan() {
+        let index = SpatialIndex::default();
+        let mut huge = stroke_at("huge", 0.0, 0.0);
+        huge.bounding_box = Rect::new(-5.0e6, -5.0e6, 1.0e7, 1.0e7);
+        let strokes = vec![stroke_at("normal", 10.0, 10.0), huge];
+
+        let near_origin = index.candidates(&Rect::new(0.0, 0.0, 50.0, 50.0), &strokes);
+        assert_eq!(near_origin, vec![0, 1], "the oversized stroke stays a candidate");
+        // Far from every gridded stroke, the oversized one is still offered.
+        assert_eq!(
+            index.candidates(&Rect::new(900_000.0, 900_000.0, 10.0, 10.0), &strokes),
+            vec![1]
+        );
+    }
+
+    // The same cap on the query side: an eraser sweep whose region is enormous
+    // (or non-finite, which saturates to the i32 bounds) must not be walked cell
+    // by cell either.
+    #[test]
+    fn an_oversized_query_region_falls_back_to_a_linear_scan() {
+        let index = SpatialIndex::default();
+        let strokes = vec![stroke_at("a", 10.0, 10.0), stroke_at("b", 900.0, 900.0)];
+
+        assert_eq!(
+            index.candidates(&Rect::new(-5.0e6, -5.0e6, 1.0e7, 1.0e7), &strokes),
+            vec![0, 1]
+        );
+        assert_eq!(
+            index.candidates(&Rect::new(f32::NEG_INFINITY, 0.0, f32::INFINITY, 10.0), &strokes),
+            vec![0, 1]
+        );
     }
 }

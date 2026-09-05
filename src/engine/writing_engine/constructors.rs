@@ -54,6 +54,7 @@ impl WritingEngine {
             palm_rejection_ms: 0,
             current_tool: ToolType::Pen,
             current_style: StrokeStyle::default(),
+            active_stroke: None,
             active_stroke_builder: None,
             active_eraser_positions: std::collections::HashMap::new(),
             undo_redo_manager: UndoRedoManager::default(),

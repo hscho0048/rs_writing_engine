@@ -43,6 +43,28 @@ pub const PENCIL_FEATHER_LAYERS: [(f64, f64); 3] = [(1.00, 1.0 / 3.0), (0.80, 0.
 
 const JOIN_ANGLE_COS_THRESHOLD: f64 = 0.995;
 
+/// Hard ceiling on resampled centreline samples, as a backstop rather than a
+/// shaping parameter: every builder already bounds its own sample count
+/// (`ribbon_spacing`, `FOUNTAIN_MAX_SAMPLES`), and no fixture comes within two
+/// orders of magnitude of this. It exists because `collect_stroke_samples`
+/// walks a segment in fixed steps, so any arithmetic that leaves `spacing`
+/// non-advancing — zero, or a segment end that a finite step never reaches —
+/// turns the loop into a freeze of the whole host under its engine mutex. With
+/// the cap, the same arithmetic hole degrades into an ugly stroke instead.
+const MAX_RESAMPLE_SAMPLES: usize = 65_536;
+
+/// Sample ceiling for the fountain nib ribbon.
+///
+/// Unlike `ribbon_spacing`, the nib builder's spacing is a pure function of the
+/// pen width, so its sample count grew without bound in the stroke's length: a
+/// 100k-unit stroke produced a 4.8 MB `path_d`, a 2M-unit one 106 MB and five
+/// seconds. Page space is ~1000-2000 units, and the largest parity fixture
+/// (`fountain_pen_long`, 673 units at spacing 1.2) needs 561 samples, so this
+/// is ~36x the biggest real stroke on record and 12 page-diagonals of arc
+/// length. Below it the spacing formula — and therefore every fixture byte — is
+/// untouched.
+const FOUNTAIN_MAX_SAMPLES: f64 = 20_000.0;
+
 /// One input point, widened from the `f32` the render packet carries. The JS
 /// builders read only position and width off a render point; pressure and the
 /// stylus fields are interpolated during resampling but never consulted again.
@@ -136,6 +158,10 @@ fn collect_stroke_samples(points: &[InkPoint], spacing: f64) -> Vec<Sample> {
         let segment_end = travelled + distance;
         let angle = dy.atan2(dx);
         while next_sample_at <= segment_end {
+            // Backstop, not a shaping rule: see MAX_RESAMPLE_SAMPLES.
+            if samples.len() >= MAX_RESAMPLE_SAMPLES {
+                return samples;
+            }
             if next_sample_at >= segment_start {
                 let t = (next_sample_at - segment_start) / distance;
                 samples.push(Sample {
@@ -271,7 +297,13 @@ pub fn points_to_path(points: &[InkPoint]) -> String {
 /// Fixed-angle nib ribbon: a union of per-segment quads offset along a constant
 /// nib direction, so calligraphic width variation survives as crisp vector.
 pub fn fountain_ribbon_path(points: &[InkPoint], width: f64) -> Option<String> {
-    let samples = collect_stroke_samples(points, 1.0_f64.max(width * 0.24));
+    // The `.max` with the length term only ever engages far past any real
+    // stroke (FOUNTAIN_MAX_SAMPLES); below it this is the original
+    // width-only spacing, which is what keeps the parity fixtures byte-identical.
+    let spacing = 1.0_f64
+        .max(width * 0.24)
+        .max(path_length(points) / FOUNTAIN_MAX_SAMPLES);
+    let samples = collect_stroke_samples(points, spacing);
     if samples.len() < 2 {
         return None;
     }
@@ -565,6 +597,17 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
     if points.len() < 2 {
         return None;
     }
+    // Engine-built strokes are clamped at the input boundary
+    // (`geometry::clamp_coordinate`), but this is a public entry point: a caller
+    // handing it a non-finite point would otherwise get a path string containing
+    // `NaN` or `Infinity`, which is not a path any renderer can draw. No path is
+    // the honest answer, and the width guards below cannot produce one.
+    if !points
+        .iter()
+        .all(|point| point.x.is_finite() && point.y.is_finite() && point.width.is_finite())
+    {
+        return None;
+    }
     // render-core.js `baseStrokeWidth`.
     let base = 0.75_f64.max(if width == 0.0 { 1.0 } else { width as f64 });
 
@@ -650,6 +693,58 @@ mod tests {
             .expect("ribbon")
             .feather
             .is_empty());
+    }
+
+    // An infinite coordinate makes `segment_end` infinite, and no finite number
+    // of fixed steps reaches it — the resample loop never exits. The engine
+    // clamps at its input boundary, but this is a public entry point, so it
+    // answers with no path rather than with `NaN`/`Infinity` in a path string.
+    #[test]
+    fn non_finite_points_produce_no_path_instead_of_hanging() {
+        let bad = |x: f32, y: f32, width: f32| RenderPoint {
+            x, y, pressure: 0.5, width, speed: 0.0,
+            tilt_x: 0.0, tilt_y: 0.0, azimuth: 0.0, altitude: 0.0, twist: 0.0,
+        };
+        for tool in [
+            ToolType::Pen,
+            ToolType::Ballpoint,
+            ToolType::FountainPen,
+            ToolType::Highlighter,
+        ] {
+            for broken in [
+                bad(f32::INFINITY, 0.0, 5.0),
+                bad(f32::NAN, 0.0, 5.0),
+                bad(10.0, 0.0, f32::NAN),
+            ] {
+                let points = vec![bad(0.0, 0.0, 2.0), broken, bad(20.0, 5.0, 6.0)];
+                assert!(
+                    build_ink_path(&tool, 3.4, &points).is_none(),
+                    "[{tool:?}] a non-finite point must yield no path"
+                );
+            }
+        }
+    }
+
+    // The nib builder's spacing is a pure function of pen width, so its sample
+    // count used to grow without bound in the stroke's LENGTH: 100k units gave a
+    // 4.8 MB path, 2M units gave 106 MB and five seconds.
+    #[test]
+    fn the_fountain_ribbon_sample_count_is_bounded() {
+        let long = vec![point(0.0, 0.0, 5.0), point(2.0e6, 0.0, 6.0)];
+        let path = fountain_ribbon_path(&long, 5.0).expect("a ribbon");
+        let quads = path.matches('Z').count();
+        assert!(
+            quads <= FOUNTAIN_MAX_SAMPLES as usize,
+            "{quads} quads exceeds the cap"
+        );
+
+        // A stroke of realistic length is untouched by the cap: its spacing is
+        // still the width-only formula, which is what keeps the parity fixtures
+        // byte-identical (the largest, fountain_pen_long, is 673 units).
+        let realistic = vec![point(0.0, 0.0, 5.0), point(673.0, 0.0, 5.0)];
+        let capped = fountain_ribbon_path(&realistic, 5.0).expect("a ribbon");
+        let uncapped = collect_stroke_samples(&realistic, 1.0_f64.max(5.0 * 0.24));
+        assert_eq!(capped.matches('Z').count(), uncapped.len() - 1);
     }
 
     #[test]

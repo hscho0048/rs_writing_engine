@@ -62,9 +62,13 @@ writing_engine_free(engine);
 
 Every returned string is owned by the caller and must be released with
 `writing_engine_free_string`; byte buffers (PDF export) with
-`writing_engine_free_bytes`. Passing a null pointer returns a JSON error rather
-than unwinding across the ABI. `writing_workspace_*` is the same shape one level
-up, for a host holding several open documents.
+`writing_engine_free_bytes`. Nothing unwinds across the ABI — every entry point
+catches panics — but what a failure looks like depends on the return type: a
+call returning a string answers with `{"error": "…"}`, the two constructors
+(`writing_engine_create`, `writing_engine_load_document_json`) return `NULL`, and
+`writing_engine_export_pdf_bytes` returns an empty buffer, which it does not
+distinguish from a document that produced no bytes. `writing_workspace_*` is the
+same shape one level up, for a host holding several open documents.
 
 A host that links the crate directly — as InkDesk's Tauri shell does — skips the
 C ABI and calls `WorkspaceEngine` / `WritingEngine`:

@@ -16,6 +16,22 @@ pub struct RenderPacket {
     pub selected_stroke_ids: Vec<String>,
     pub full_redraw: bool,
     pub revision: u64,
+    /// Wet previews the engine has thrown away: a stroke was in flight and the
+    /// pointer was cancelled or left the surface, so the host must drop the
+    /// preview items it has been drawing under these ids.
+    ///
+    /// Deliberately not `deleted_stroke_ids`: that field means committed ink was
+    /// removed from the document, and hosts act on it — InkDesk's shell fires
+    /// the erase haptic and triggers a save from it, neither of which is right
+    /// for a stroke that never existed. A cancelled stroke is not a deletion.
+    ///
+    /// Last field on purpose. The packet travels over bincode (see `to_bytes`),
+    /// where field order is the wire format: appending leaves every existing
+    /// offset intact, so a host decoder that does not know about this field
+    /// still reads the rest correctly. No `skip_serializing_if`, for the reason
+    /// the other Option fields have none — an omitted field desyncs bincode.
+    #[serde(default)]
+    pub discarded_stroke_ids: Vec<String>,
 }
 
 impl RenderPacket {
@@ -28,6 +44,7 @@ impl RenderPacket {
             selected_stroke_ids: Vec::new(),
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -40,6 +57,7 @@ impl RenderPacket {
             selected_stroke_ids: Vec::new(),
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -61,6 +79,7 @@ impl RenderPacket {
             selected_stroke_ids: Vec::new(),
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -85,6 +104,7 @@ impl RenderPacket {
             selected_stroke_ids: Vec::new(),
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -101,6 +121,7 @@ impl RenderPacket {
             selected_stroke_ids: Vec::new(),
             full_redraw: true,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -118,6 +139,7 @@ impl RenderPacket {
             selected_stroke_ids: Vec::new(),
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -147,6 +169,7 @@ impl RenderPacket {
             selected_stroke_ids: Vec::new(),
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -176,6 +199,28 @@ impl RenderPacket {
             selected_stroke_ids,
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
+        }
+    }
+
+    /// A stroke under the pointer was thrown away (pointer cancel / leave), so
+    /// the host can drop the wet preview it was drawing. See
+    /// [`RenderPacket::discarded_stroke_ids`].
+    pub fn discard(
+        page_id: impl Into<String>,
+        discarded_stroke_ids: Vec<String>,
+        dirty_rects: Vec<Rect>,
+        revision: u64,
+    ) -> Self {
+        Self {
+            page_id: page_id.into(),
+            render_items: Vec::new(),
+            dirty_regions: dirty_rects.into_iter().map(DirtyRegion::new).collect(),
+            deleted_stroke_ids: Vec::new(),
+            selected_stroke_ids: Vec::new(),
+            full_redraw: false,
+            revision,
+            discarded_stroke_ids,
         }
     }
 
@@ -193,6 +238,7 @@ impl RenderPacket {
             selected_stroke_ids,
             full_redraw: false,
             revision,
+            discarded_stroke_ids: Vec::new(),
         }
     }
 
@@ -213,6 +259,7 @@ impl RenderPacket {
         self.render_items.extend(packet.render_items);
         self.dirty_regions.extend(packet.dirty_regions);
         self.deleted_stroke_ids.extend(packet.deleted_stroke_ids);
+        self.discarded_stroke_ids.extend(packet.discarded_stroke_ids);
         if !packet.selected_stroke_ids.is_empty() {
             self.selected_stroke_ids = packet.selected_stroke_ids;
         }
@@ -335,6 +382,7 @@ mod tests {
             selected_stroke_ids: vec!["sel1".to_string()],
             full_redraw: true,
             revision: 9,
+            discarded_stroke_ids: vec!["disc1".to_string()],
         };
         let bytes = packet.to_bytes().expect("encode");
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();

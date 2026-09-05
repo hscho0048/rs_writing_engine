@@ -172,5 +172,7 @@ mod lasso;
 mod page_reordering;
 #[path = "engine_smoke/pointer.rs"]
 mod pointer;
+#[path = "engine_smoke/stroke_latch.rs"]
+mod stroke_latch;
 #[path = "engine_smoke/workspace_errors.rs"]
 mod workspace_errors;

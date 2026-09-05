@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::geometry::clamp_ratio;
 use crate::input::input_event::InputEvent;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,18 +33,24 @@ impl StrokePoint {
         }
     }
 
+    /// Build a point from an event's stylus payload. `page_x`/`page_y` are
+    /// already clamped by `WritingEngine::to_page_point`; every remaining field
+    /// is clamped here, because all of them cross the IPC boundary as host
+    /// floats and a `NaN` pressure would propagate straight into the per-point
+    /// width and out into the ink path.
     pub fn from_event(event: &InputEvent, page_x: f32, page_y: f32) -> Self {
+        let angle = |value: Option<f32>| clamp_ratio(value.unwrap_or(0.0), -360.0, 360.0, 0.0);
         Self {
             x: page_x,
             y: page_y,
-            pressure: event.pressure.unwrap_or(1.0).clamp(0.0, 1.0),
+            pressure: clamp_ratio(event.pressure.unwrap_or(1.0), 0.0, 1.0, 1.0),
             timestamp: event.timestamp,
             speed: 0.0,
-            tilt_x: event.tilt_x.unwrap_or(0.0),
-            tilt_y: event.tilt_y.unwrap_or(0.0),
-            azimuth: event.azimuth.unwrap_or(0.0),
-            altitude: event.altitude.unwrap_or(0.0),
-            twist: event.twist.unwrap_or(0.0),
+            tilt_x: angle(event.tilt_x),
+            tilt_y: angle(event.tilt_y),
+            azimuth: angle(event.azimuth),
+            altitude: angle(event.altitude),
+            twist: angle(event.twist),
         }
     }
 }

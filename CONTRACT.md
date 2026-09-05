@@ -23,24 +23,66 @@ every stroke. Both halves of that are gone.
 
 | State | Owner | Sync point | On disagreement |
 |---|---|---|---|
-| **Active tool** | engine | `set_tool` / `set_tool_style` (shell: `writing_engine_set_tool_style`), pushed when the user changes tools | Engine wins. `InputEvent::tool_type` is **informational** — read for haptic waveform selection and diagnostics, never to select the tool. An event naming a different tool changes nothing (`an_event_cannot_change_the_engines_tool`). |
+| **Active tool** | engine | `set_tool` / `set_tool_style` (shell: `writing_engine_set_tool_style`), pushed when the user changes tools | Engine wins. `InputEvent::tool_type` is **informational** — read for haptic waveform selection and diagnostics, never to select the tool. An event naming a different tool changes nothing (`an_event_cannot_change_the_engines_tool`). A push that lands *during* a stroke takes effect on the NEXT stroke; see "a stroke owns its tool" below. |
 | **Tool style** (colour, width, opacity, pressure/tilt enable, smoothing, pressure sensitivity) | engine | `set_tool_style`, rAF-debounced on change; before a pen-down the host re-sends it if the last acknowledged push does not match what the UI shows, so a stroke never starts stale | Engine wins. A stroke commits with the style the engine held at *its* pen-down. `set_tool` resets style to that tool's defaults, so a host that calls it must follow with `set_style` — `writing_engine_set_tool_style` does both atomically, which is why it is the API the host actually calls. |
 | **Temporary tool** (stylus barrel button, eraser tip) | host, per event | `InputEvent::temporary_tool_type` / `temporary_tool_width` on every event of the affected stroke | Host wins, for that event only. This is genuinely per-event state — a button is held or it is not — and it is the one tool field the engine still obeys. The engine restores the canonical tool and style afterwards. |
-| **Eraser mode** (partial vs whole-stroke) | host, per event | `InputEvent::eraser_mode` | Host wins. Frontend-only UI state with no engine-side counterpart; a temporary barrel-button eraser overrides it to `Stroke`. |
+| **Eraser mode** (partial vs whole-stroke) | host, per event | `InputEvent::eraser_mode` | Host wins, always — the engine reads the field and never writes it. When a barrel-button eraser should also mean whole-stroke, it is the HOST that sets `eraser_mode: stroke` alongside `temporary_tool_type` (both of InkDesk's paths do: `apply_temporary_mapping`, `stylusButtonMapping`). Read for the whole stroke off the pen-down event, like the tool. |
 | **Eraser width** | engine | `set_tool_style` with `tool_type = eraser`; the temporary barrel eraser carries its own `temporary_tool_width` | Engine wins. The erase radius is `max(style.width, 12) / 2`. |
 | **Palm rejection: contact size** | engine | none — a fixed 32-unit contact threshold in `TouchBlocker::looks_like_palm` | Engine wins, always. Not configurable; it is a property of what a palm is, not a preference. |
 | **Palm rejection: pen-proximity window** | engine applies, host owns the value | `set_palm_rejection_ms` (shell: `writing_engine_set_palm_rejection_ms`), pushed on change | Engine wins. It sees a timestamp on every event, so it is the side that can answer "too soon after the pen lifted". The host keeps its own copy only for UI-level suppression (not starting a provisional finger stroke); if the two ever disagree, the engine's answer is the one that decides whether ink appears. |
 | **Gesture mode** (two-finger pan/zoom active) | engine | `set_gesture_mode`, pushed on change | Engine wins. Routes touch to `Gesture` instead of `Palm`. |
 | **Touch drawing allowed** | host, per event | `InputEvent::allow_touch_drawing` | Host wins. It depends on the host's input-source classification, which the engine cannot see. |
-| **Coordinate mapping** (screen → page) | host | `InputEvent::x` / `y`, already in page coordinates, plus `scale` / `offset_x` / `offset_y` for the viewport | Host wins. Only the host knows its own layout, zoom and device pixel ratio. The native overlay mirrors the page rect for the same reason (`OverlayRoute`). |
+| **Coordinate mapping** (screen → page) | host | `InputEvent::x` / `y`, plus `scale` / `offset_x` / `offset_y` | Host wins. Only the host knows its own layout, zoom and device pixel ratio. The native overlay mirrors the page rect for the same reason (`OverlayRoute`). The engine applies `(xy - offset) / scale` to every event, so a host that has already mapped to page space sends the identity viewport (`scale: 1`, zero offsets) — which is what both of InkDesk's input paths do. Coordinates are clamped to ±`geometry::MAX_COORDINATE` on the way in; see "the one rule about floats" below. |
 | **Page bounds** (page size, which page is current) | engine | `WritingEngine::new` / `add_page` set the size; `set_current_page`, or `InputEvent::page_id` on any event | Engine wins. A non-empty `page_id` on an event switches the current page — cheap and unambiguous, because the host is the only thing that can know which page was touched. |
 | **Ink geometry** (resampling, smoothing, taper, ribbon construction) | engine | `RenderItem::path_d` / `path_joins` / `path_fill` on every committed item | Engine wins. The host draws the path it is given and does not rebuild it. Byte-gated against the reference implementation in `tests/ink_path_parity.rs`. |
 | **Ink appearance the engine cannot rasterize** (pencil graphite grain, blend mode) | engine describes, host renders | `RenderItem::blend_mode`, `RenderItem::grain_seed` | Engine wins on the *parameters*. The host chooses how to realize them (an SVG mask, a canvas pattern), but must not invent the values — it used to special-case `tool === 'pencil'` for blend and fall back to `stroke_id` for the grain seed, and both are now stated. |
-| **Wet ink** (the stroke under the pen, before commit) | host | `RenderItem::is_preview`; preview items carry no `path_d` | Host wins. It renders transient geometry at frame rate against a stroke the engine has not committed. The engine still emits preview packets so the host knows what it has accepted. |
+| **Wet ink** (the stroke under the pen, before commit) | host | `RenderItem::is_preview`; preview items carry no `path_d` | Host wins. It renders transient geometry at frame rate against a stroke the engine has not committed. The engine still emits preview packets so the host knows what it has accepted. A pointer cancel/leave DISCARDS the wet stroke and names it in `RenderPacket::discarded_stroke_ids` so the host can un-draw it. |
 | **Undo / redo** | engine | `undo()` / `redo()`; `can_undo()` / `can_redo()` for enablement | Engine wins. The host has no shadow stack — it asks. Gestures and keyboard shortcuts are host concerns that resolve to these two calls. |
 | **Save triggering** | host | `save_document_json()` when the host decides to persist | Host wins. The engine never writes to disk and has no timer; it reports a bumped `RenderPacket::revision` so the host can debounce on real change. |
 | **Document lifecycle** (open, close, active document) | engine (`WorkspaceEngine`) | `open_document` / `close_document` / `set_active_document` | Engine wins. One workspace holds every open document; the host addresses them by `document_id`. |
 | **Audio session** | host, per event | `InputEvent::audio_session_id` / `audio_time_ms`, copied onto the stroke | Host wins. Only the host knows when a recording started. |
+
+## A stroke owns its tool
+
+The ownership table says when state crosses. This says when it *takes effect*.
+
+A stroke's tool, style and eraser mode are decided at pointer down and hold
+until pointer up, cancel or leave. Nothing re-routes a stroke already in flight:
+not a `set_tool` / `set_tool_style` push, not `temporary_tool_type` appearing or
+disappearing on a later event of the same stroke.
+
+That is not a restriction on the host — it may push whenever it likes, and the
+push is not dropped, it lands on the next stroke. It is a consequence of what a
+stroke is: the builder accumulating points belongs to the tool that created it,
+so an event answered by a different handler either feeds the wrong structure or
+abandons the right one. Both were reachable in practice. A barrel button pressed
+mid-stroke erased the ink under the tip and dropped that sample from the stroke,
+because the hosts resend `temporary_tool_type` on every event of the affected
+stroke rather than only the first. A toolbar tap with the other hand while the
+pen rested on the page did worse: to the eraser it erased and the wet stroke was
+never committed nor cleared, to the lasso it consumed the stroke's own points as
+a selection path and reported the stroke as deleted.
+
+The temporary stylus remap therefore still decides the tool — at pen-down, like
+every other tool source. Holding the button and then drawing over ink still
+erases; that is what the button is for.
+
+## The one rule about floats
+
+Coordinates, pressures, widths and viewport factors arrive as host floats over
+IPC, and `serde_json` parses an out-of-range literal (`1e39`) into
+`f32::INFINITY` rather than failing. **The engine clamps them at its boundary**
+(`geometry::clamp_coordinate` and friends, `WritingEngine::to_page_point`,
+`StrokePoint::from_event`, `set_style`) and clamps the results of its own
+transforms, so no non-finite value reaches geometry.
+
+This is not defensive tidiness. The ink path resampler walks a segment in fixed
+steps, and an infinite segment end is one those steps never reach; the page
+spatial index enumerates grid cells, and cell counts grow with the area of a
+bounding box. Both turn a bad float into an unbounded loop, and the host runs
+every engine call under a single mutex — including the one its close path takes.
+A clamped coordinate draws a wrong-looking stroke the user can undo. An
+unclamped one hangs the application.
 
 ## What an InputEvent is for
 

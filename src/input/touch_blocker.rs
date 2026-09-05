@@ -26,7 +26,7 @@ impl TouchBlocker {
             return InputDisposition::Draw;
         }
 
-        if pointer_state.pen_active() || Self::looks_like_palm(event) {
+        if pointer_state.pen_active_at(event.timestamp) || Self::looks_like_palm(event) {
             return InputDisposition::Palm;
         }
 

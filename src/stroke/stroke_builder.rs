@@ -95,6 +95,19 @@ impl StrokeBuilder {
         self.points.len()
     }
 
+    /// What a cancelled stroke needs so the host can un-draw it: the page it was
+    /// on, the id its preview items carried, and the region they dirtied.
+    /// Consumed by `WritingEngine::discard_active_stroke`.
+    pub fn discarded_preview(&self) -> (String, String, Rect) {
+        (
+            self.page_id.clone(),
+            self.stroke_id.clone(),
+            self.point_bounds
+                .unwrap_or_default()
+                .inflate(self.style.width * 0.8),
+        )
+    }
+
     /// The raw captured points (pre-smoothing, pre-line-collapse). #7:
     /// lets a caller (the shape tool) classify the gesture before deciding
     /// how to consume the builder.

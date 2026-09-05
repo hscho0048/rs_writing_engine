@@ -4,7 +4,7 @@ use super::command::Command;
 /// with every stroke drawn in a session. Dropping the oldest entries only
 /// limits how far back undo reaches; it cannot desync redo because the redo
 /// stack is refilled from popped undo entries and is therefore never deeper
-/// than the undo stack was. Same drain pattern as `OperationLog::push`.
+/// than the undo stack was.
 const MAX_UNDO_COMMANDS: usize = 200;
 
 #[derive(Clone, Debug, Default)]
