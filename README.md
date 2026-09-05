@@ -45,6 +45,42 @@ the engine would draw different ink than the host does — fix the port rather
 than loosening the comparison. The fixtures are generated once, by the host's
 `scripts/gen-ink-path-fixtures.cjs`, and committed; tests never regenerate them.
 
+## The reference renderer
+
+`ink_path` says where the ink is. The reference renderer says what it looks
+like: a rasterizer for `RenderItem` that turns a committed page into pixels, so
+a host can be checked against a picture instead of against a description of one.
+It is off by default — the engine's job is to hand a host geometry and appearance
+parameters, not to paint — and lives behind one feature:
+
+```bash
+cargo test --features reference-renderer          # goldens under tests/fixtures/reference_png/
+cargo run --features reference-renderer --example render_fixture -- fixture.json out.png
+```
+
+`render::reference::render_page(items, page_w, page_h, scale)` returns a
+transparent `tiny_skia::Pixmap`; preview items are skipped. Over the C ABI the
+same thing is `writing_engine_render_page_rgba(workspace, document_id, page_id,
+scale, out_w, out_h)`, which returns unpremultiplied row-major RGBA8 and writes
+the pixel size into `out_w` / `out_h`. Free it with `writing_engine_free_bytes`,
+passing `FfiBytes { ptr, len, capacity }` with both `len` and `capacity` set to
+`out_w * out_h * 4` — the allocation is shrunk to exactly that.
+
+The example's input is one JSON object: `page_width`, `page_height`, `scale`, and
+an `items` array of `RenderItem` exactly as `RenderPacket::render_items` carries
+them, so a packet dumped out of `writing_workspace_render_pages_json` can be
+pasted in unchanged.
+
+Two things it deliberately does not define, because they are not the engine's to
+own: text items (they need a font) and the pencil's graphite grain (the host
+masks the feather stack with its own paper-scan texture). It draws the ungrained
+feather stack, which is the host's own branch before that texture decodes.
+
+`frontend/tests/reference-render-parity.cjs` is the other end: it bakes the same
+corpus through the real app's committed-ink rasterizer in Chromium and compares.
+Across all 40 cases, not one fully covered pixel differs; the residue is
+antialiasing fringe, where Skia and tiny-skia are entitled to disagree.
+
 ## Embedding
 
 `ffi::native_bridge` is the embedding path: a C ABI over JSON, with the engine
