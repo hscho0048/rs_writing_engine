@@ -158,3 +158,131 @@ fn null_engine_is_reported_as_json_without_unwinding() {
     assert!(unsafe { writing_engine_load_document_json(malformed.as_ptr()) }.is_null());
     unsafe { writing_engine_free(engine) };
 }
+
+// The gap `writing_workspace_set_tool_style_json` exists to close: before it, a
+// host confined to the C ABI drew with the pen defaults forever, because
+// `InputEvent::tool_type` is informational and there was nothing else to say.
+// So this pushes a tool the defaults are not, draws with it, and reads the tool
+// and the width back off the committed item — the only place a caller can see
+// that the push took.
+#[test]
+fn workspace_c_abi_pushes_a_tool_and_style_that_the_next_stroke_commits_with() {
+    let workspace = writing_workspace_create();
+    let document_id = CString::new("doc").unwrap();
+    unsafe {
+        take_string(writing_workspace_open_new_document(
+            workspace,
+            document_id.as_ptr(),
+            ptr::null(),
+            1080.0,
+            1920.0,
+        ))
+    };
+
+    // Deliberately not the highlighter's own default width either, so the
+    // assertion cannot pass on a `set_tool` that ignored the style.
+    let pushed_width = 19.5_f32;
+    assert_ne!(
+        pushed_width,
+        crate::tool::highlighter_tool::default_style().width,
+        "the test width must differ from the preset it would fall back to"
+    );
+    // Spelled out rather than serialized from a `StrokeStyle`, and character for
+    // character the body documented in README.md and `canvases/_shared/writing_engine.h`
+    // (only the width differs, because the documented 18.0 IS the highlighter
+    // preset and could not tell `set_style` from `set_tool`'s reset). A doc that
+    // drifts from the ABI, or a field that stops defaulting, fails here.
+    // `r##`, not `r#`: a colour literal's `"#` would close a single-hash raw string.
+    let request = CString::new(format!(
+        r##"{{"tool": "highlighter",
+              "style": {{"color": "#FFF176", "width": {pushed_width}, "opacity": 0.45,
+                         "blend_mode": "multiply", "is_highlighter": true,
+                         "pressure_enabled": false, "tilt_enabled": false,
+                         "smoothing_level": 0.12}},
+              "palm_rejection_ms": 250}}"##
+    ))
+    .unwrap();
+    let pushed = unsafe {
+        take_string(writing_workspace_set_tool_style_json(
+            workspace,
+            document_id.as_ptr(),
+            request.as_ptr(),
+        ))
+    };
+    assert_eq!(pushed, r#"{"ok":true}"#);
+
+    let mut committed = serde_json::Value::Null;
+    for (event_type, x, timestamp) in [
+        ("pointer_down", 40.0, 1),
+        ("pointer_move", 90.0, 2),
+        ("pointer_up", 140.0, 3),
+    ] {
+        let event = CString::new(format!(
+            r#"{{"event_type":"{event_type}","document_id":"doc","page_id":"page_001","pointer_id":1,"pointer_type":"pen","x":{x},"y":40.0,"pressure":0.6,"timestamp":{timestamp},"scale":1.0,"offset_x":0.0,"offset_y":0.0,"is_primary":true}}"#
+        ))
+        .unwrap();
+        let packet: serde_json::Value = serde_json::from_str(&unsafe {
+            take_string(writing_workspace_handle_pointer_event_json(
+                workspace,
+                event.as_ptr(),
+            ))
+        })
+        .unwrap();
+        if let Some(item) = packet["render_items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["is_preview"] == false))
+        {
+            committed = item.clone();
+        }
+    }
+
+    assert_eq!(committed["tool_type"], "highlighter", "got {committed}");
+    assert_eq!(committed["width"], pushed_width, "got {committed}");
+    // The palm window rides along on the same push and has no getter over the
+    // ABI, so read it off the engine the handle points at.
+    assert_eq!(
+        unsafe { workspace.as_ref() }
+            .unwrap()
+            .engine("doc")
+            .unwrap()
+            .palm_rejection_ms(),
+        250
+    );
+
+    // A bad target and a bad body answer like every other string-returning
+    // export, rather than unwinding across the boundary.
+    let missing = CString::new("nope").unwrap();
+    let response = unsafe {
+        take_string(writing_workspace_set_tool_style_json(
+            workspace,
+            missing.as_ptr(),
+            request.as_ptr(),
+        ))
+    };
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&response).unwrap()["error"],
+        "document not found: nope"
+    );
+    let malformed = CString::new("{").unwrap();
+    let response = unsafe {
+        take_string(writing_workspace_set_tool_style_json(
+            workspace,
+            document_id.as_ptr(),
+            malformed.as_ptr(),
+        ))
+    };
+    assert!(serde_json::from_str::<serde_json::Value>(&response).unwrap()["error"].is_string());
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&unsafe {
+            take_string(writing_workspace_set_tool_style_json(
+                ptr::null_mut(),
+                document_id.as_ptr(),
+                request.as_ptr(),
+            ))
+        })
+        .unwrap()["error"],
+        "null workspace"
+    );
+
+    unsafe { writing_workspace_free(workspace) };
+}

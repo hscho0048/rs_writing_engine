@@ -23,7 +23,7 @@ every stroke. Both halves of that are gone.
 
 | State | Owner | Sync point | On disagreement |
 |---|---|---|---|
-| **Active tool** | engine | `set_tool`, pushed when the user changes tools (InkDesk's shell pushes it through its own `writing_engine_set_tool_style` Tauri command; see "Naming" below) | Engine wins. `InputEvent::tool_type` is **informational** — read for haptic waveform selection and diagnostics, never to select the tool. An event naming a different tool changes nothing (`an_event_cannot_change_the_engines_tool`). A push that lands *during* a stroke takes effect on the NEXT stroke; see "a stroke owns its tool" below. |
+| **Active tool** | engine | `set_tool`, pushed when the user changes tools (InkDesk's shell pushes it through its own `writing_engine_set_tool_style` Tauri command; C ABI: `writing_workspace_set_tool_style_json`; see "Naming" below) | Engine wins. `InputEvent::tool_type` is **informational** — read for haptic waveform selection and diagnostics, never to select the tool. An event naming a different tool changes nothing (`an_event_cannot_change_the_engines_tool`). A push that lands *during* a stroke takes effect on the NEXT stroke; see "a stroke owns its tool" below. |
 | **Tool style** (colour, width, opacity, pressure/tilt enable, smoothing, pressure sensitivity) | engine | `set_style`, rAF-debounced on change; before a pen-down the host re-sends it if the last acknowledged push does not match what the UI shows, so a stroke never starts stale | Engine wins. A stroke commits with the style the engine held at *its* pen-down. `set_tool` resets style to that tool's defaults, so a host that calls it must follow with `set_style`. |
 | **Temporary tool** (stylus barrel button, eraser tip) | host, per event | `InputEvent::temporary_tool_type` / `temporary_tool_width` on every event of the affected stroke | Host wins, for that event only. This is genuinely per-event state — a button is held or it is not — and it is the one tool field the engine still obeys. The engine restores the canonical tool and style afterwards. |
 | **Eraser mode** (partial vs whole-stroke) | host, per event | `InputEvent::eraser_mode` | Host wins, always — the engine reads the field and never writes it. When a barrel-button eraser should also mean whole-stroke, it is the HOST that sets `eraser_mode: stroke` alongside `temporary_tool_type` (both of InkDesk's paths do: `apply_temporary_mapping`, `stylusButtonMapping`). Read for the whole stroke off the pen-down event, like the tool. |
@@ -51,12 +51,20 @@ command, which calls both in one lock so a tool change and the style it needs
 cannot interleave — the reason it exists, and the reason the shell never calls
 `set_tool` alone. It is not an engine method and **not** a C ABI export.
 
-Which matters, because the C ABI exports no tool or style setter at all:
-`ffi::native_bridge` has no `writing_engine_set_tool`, no `set_style`, no
-`set_palm_rejection_ms`. An embedder that reaches the engine only through that
-ABI draws with the pen defaults and cannot change tools, and cannot, because
-`InputEvent::tool_type` is informational (first row of the table). Pushing tool
-or style means linking the crate.
+The C ABI spells the same idea a third way. `writing_workspace_set_tool_style_json`
+takes `{"tool": ToolType, "style": StrokeStyle, "palm_rejection_ms"?: u32}` and
+calls `set_tool` then `set_style` against one borrow, for the same reason the
+Tauri command does: `set_tool` resets the style to that tool's defaults, so the
+two cannot be separated without a window in which the engine holds a style
+nobody asked for. It exists because until it did, an embedder reaching the engine
+only through that ABI drew with the pen defaults forever — `InputEvent::tool_type`
+is informational (first row of the table), so there was nothing else to say.
+
+It is on the workspace half only. That is the half an embedder drives anyway, and
+the same `WorkspaceEngine*` also feeds `writing_engine_render_page_rgba`, so one
+handle covers open, set tool, draw, render and self-check. There is deliberately
+no `writing_engine_set_tool_style_json` for the single-document half: that
+surface is the one to shrink.
 
 ## A stroke owns its tool
 

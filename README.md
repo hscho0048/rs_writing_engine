@@ -114,18 +114,31 @@ Everything else on `InputEvent` (`buttons`, `eraser_mode`, `temporary_tool_type`
 `allow_touch_drawing`, the audio fields, …) does default and may be omitted.
 `tool_type` is informational: see CONTRACT.md, "Active tool".
 
-Two things the ABI does not give an embedder, both deliberate and both easy to
-discover the hard way:
+Since `tool_type` cannot select the tool, the tool has to be pushed, and
+`writing_workspace_set_tool_style_json(workspace, document_id, json)` is how:
 
-* **No tool or style setter.** There is no `writing_engine_set_tool` /
-  `set_style` / `set_tool_style` (that last name is InkDesk's Tauri command, not
-  an export). Since `InputEvent::tool_type` cannot select the tool either, a host
-  confined to this ABI draws with the pen defaults. Pushing a tool means linking
-  the crate — see CONTRACT.md, "Naming".
-* **The two halves do not interoperate.** `writing_engine_render_page_rgba` takes
-  a `WorkspaceEngine*`, so a document opened with `writing_engine_create` cannot
-  be rendered by it; drive the workspace half (`writing_workspace_*`) if you want
-  pixels back.
+```json
+{"tool": "highlighter",
+ "style": {"color": "#FFF176", "width": 18.0, "opacity": 0.45,
+           "blend_mode": "multiply", "is_highlighter": true,
+           "pressure_enabled": false, "tilt_enabled": false,
+           "smoothing_level": 0.12},
+ "palm_rejection_ms": 250}
+```
+
+It answers `{"ok":true}`. `set_tool` resets the style to that tool's defaults and
+`set_style` overwrites it, both inside the one call, so `style` is what survives;
+`palm_rejection_ms` is optional and absent leaves the current window alone. A
+push that lands mid-stroke applies to the next stroke, which is the engine's
+latch, not a special case here.
+
+It is on the workspace half only, and that is enough: the same
+`WorkspaceEngine*` is what `writing_engine_render_page_rgba` takes, so one handle
+covers open, set tool, draw, render and self-check without leaving the ABI. The
+single-document `writing_engine_*` calls have no equivalent and are not getting
+one — that surface should shrink, not grow. One consequence to know: a document
+opened with `writing_engine_create` cannot be rendered or styled, because both
+take a `WorkspaceEngine*`.
 
 Every returned string is owned by the caller and must be released with
 `writing_engine_free_string`; byte buffers (PDF export) with
