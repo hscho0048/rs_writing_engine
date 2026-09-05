@@ -22,6 +22,11 @@ reference-renderer = ["dep:tiny-skia"]
 # host needs and grows only when another one does.
 wasm = ["dep:wasm-bindgen"]
 
+# The Android embedding path, off by default. Same workspace surface again, as
+# Java_com_inkdesk_engine_WritingEngine_* entry points, so the Kotlin canvas
+# needs no C shim and the Gradle project needs no CMake.
+android-jni = ["dep:jni"]
+
 # Only buildable with the renderer it drives, so `cargo check --all-targets`
 # without the feature skips it instead of failing on a missing module.
 [[example]]
@@ -44,6 +49,10 @@ tiny-skia = { version = "0.12", optional = true }
 # Web embedding only (feature `wasm`). Generates the JS glue that moves JSON
 # strings across the wasm boundary; nothing else in the crate knows about it.
 wasm-bindgen = { version = "0.2", optional = true }
+
+# Android embedding only (feature `android-jni`). Moves JSON strings across the
+# JNI boundary; nothing else in the crate knows about it.
+jni = { version = "0.21", optional = true }
 
 # Release tuning for hot paths (serialization, stroke building, render packet
 # generation): cross-crate inlining via thin LTO + a single codegen unit.

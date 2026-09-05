@@ -4,3 +4,7 @@ pub mod native_bridge;
 // neither pulls wasm-bindgen nor knows it exists.
 #[cfg(feature = "wasm")]
 pub mod wasm_bridge;
+
+// The Android embedding path, gated the same way.
+#[cfg(feature = "android-jni")]
+pub mod jni_bridge;

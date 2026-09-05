@@ -86,6 +86,28 @@ corpus through the real app's committed-ink rasterizer in Chromium and compares.
 Across all 40 cases, not one fully covered pixel differs; the residue is
 antialiasing fringe, where Skia and tiny-skia are entitled to disagree.
 
+## Cross-compiling for Android
+
+`android-jni` (off by default) exposes the same workspace surface as
+`Java_com_inkdesk_engine_WritingEngine_*` entry points, so an Android host needs
+no C shim and its Gradle project needs no CMake — Gradle just packages the `.so`
+from `jniLibs/`.
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk
+export ANDROID_NDK_HOME=$LOCALAPPDATA/Android/Sdk/ndk/<version>
+cargo ndk -t arm64-v8a -t x86_64   -o ../canvases/android-kotlin/app/src/main/jniLibs   build --release --features android-jni,reference-renderer
+```
+
+`reference-renderer` is optional there and adds `renderPageRgba`, so an
+instrumented test can check a canvas against the engine without leaving the
+device. The resulting libraries link only `libc`, `libm` and `libdl`, all of
+which Android provides, so nothing else has to be bundled.
+
+The handle is a `jlong`: `create` hands back an address and `destroy` takes it
+back, one for one, the same contract `writing_workspace_create` / `_free` have.
+
 ## Embedding
 
 `ffi::native_bridge` is the embedding path: a C ABI over JSON, with the engine
