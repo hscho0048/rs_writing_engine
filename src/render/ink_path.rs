@@ -630,7 +630,18 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
             }),
             None => stroked(&points),
         },
-        ToolType::Pen | ToolType::Ballpoint => {
+        // Pencil takes the same arm, and produces the same bytes: its footprint
+        // is `PENCIL_FEATHER_LAYERS[0]`, the widest layer, whose scale is 1.00 —
+        // so `variable_width_ribbon`'s own `(d, joins)` and the outer layer it
+        // emits under `feather` are the same two strings from the same
+        // `ribbon_paths_from(&samples, &half_widths)` call. The engine ships the
+        // footprint; the two inner feather layers and the grain stay host-owned,
+        // described by `RenderItem::blend_mode` and `grain_seed`.
+        //
+        // Constant-width pencil falls back to the stroked centreline for the
+        // same reason pen does, and it is the same footprint the reference
+        // renderer draws there: its widest nested stroke is also at scale 1.00.
+        ToolType::Pen | ToolType::Ballpoint | ToolType::Pencil => {
             if !stroke_has_width_variation(&points) {
                 return stroked(&points);
             }
@@ -643,13 +654,6 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
                 None => stroked(&points),
             }
         }
-        // Pencil is host-rendered and deliberately carries no path (v2-2b). Its
-        // look is the PENCIL_FEATHER_LAYERS stack under a paper-grain mask, so a
-        // bare ribbon would be neither what the host actually draws nor cheap to
-        // ship — three extra path pairs per stroke. The engine owns the grain
-        // identity instead (RenderItem::grain_seed), and `variable_width_ribbon`
-        // stays parity-gated so the geometry is ready if that ever ships.
-        //
         // Eraser leaves no ink; lasso is a marquee the host styles itself; shape
         // and text are not ribbon geometry.
         _ => None,
@@ -762,7 +766,21 @@ mod tests {
         let fountain = build_ink_path(&ToolType::FountainPen, 5.0, &varying).unwrap();
         assert!(fountain.fill && fountain.joins.is_empty());
         assert!(build_ink_path(&ToolType::Eraser, 4.0, &varying).is_none());
-        // Pencil is host-rendered: parity-gated builders, but no shipped path.
-        assert!(build_ink_path(&ToolType::Pencil, 4.0, &varying).is_none());
+
+        // Pencil ships its FOOTPRINT — the widest feather layer, scale 1.00 —
+        // so a host knows where the graphite is and textures it from
+        // `grain_seed`. Byte-identical to the layer the reference renderer
+        // draws, because both come from one `ribbon_paths_from` call.
+        let pencil = build_ink_path(&ToolType::Pencil, 4.0, &varying).unwrap();
+        assert!(pencil.fill && !pencil.joins.is_empty());
+        let outer = variable_width_ribbon(
+            &varying.iter().map(InkPoint::from).collect::<Vec<_>>(),
+            4.0,
+            true,
+        )
+        .expect("the same stroke builds a feathered ribbon");
+        let widest = &outer.feather[0];
+        assert_eq!(PENCIL_FEATHER_LAYERS[0].0, 1.00, "the widest layer is the footprint");
+        assert_eq!((pencil.d, pencil.joins), (widest.d.clone(), widest.joins.clone()));
     }
 }

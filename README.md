@@ -76,6 +76,11 @@ own: text items (they need a font) and the pencil's graphite grain (the host
 masks the feather stack with its own paper-scan texture). It draws the ungrained
 feather stack, which is the host's own branch before that texture decodes.
 
+Note that it builds pencil's stack from `render_points`, not from the footprint
+`path_d` the engine ships for pencil — deliberately, so the two constructions
+stay independent and the goldens can gate one against the other. See CONTRACT.md,
+"Every ink tool ships a path".
+
 `frontend/tests/reference-render-parity.cjs` is the other end: it bakes the same
 corpus through the real app's committed-ink rasterizer in Chromium and compares.
 Across all 40 cases, not one fully covered pixel differs; the residue is

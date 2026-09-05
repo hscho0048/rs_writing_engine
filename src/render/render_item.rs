@@ -343,13 +343,21 @@ mod tests {
     // mask), so the engine ships the grain identity rather than a path — and it
     // pins the blend mode, which the host used to special-case by tool name.
     #[test]
-    fn pencil_ships_a_grain_descriptor_instead_of_a_path() {
+    fn pencil_ships_a_footprint_path_and_a_grain_descriptor() {
         // Deliberately a style whose blend was left at the default.
         let style = StrokeStyle::pen("#333333", 3.0);
         assert_eq!(style.blend_mode, BlendMode::Normal);
         let item = RenderItem::from_stroke(&stroke_with(ToolType::Pencil, style), false);
 
-        assert!(item.path_d.is_none(), "pencil geometry stays host-built");
+        // Every ink tool ships a path. Pencil's is the footprint — where the
+        // graphite is — and `grain_seed` says how to texture it; the two inner
+        // feather layers stay the host's to draw.
+        assert!(item.path_fill, "the footprint is a filled ribbon");
+        assert!(
+            item.path_d.as_deref().is_some_and(|d| d.starts_with('M')),
+            "pencil ships its footprint: {:?}",
+            item.path_d
+        );
         assert_eq!(item.grain_seed.as_deref(), Some("stroke_1"));
         assert_eq!(item.blend_mode, BlendMode::Multiply);
 

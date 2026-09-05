@@ -537,17 +537,21 @@ mod tests {
         }
     }
 
-    // Pencil ships no engine path by design, so the reference has to build the
-    // feather stack itself — and it must actually be three layers, not one flat
-    // fill, or the stroke ends at a hard vector edge.
+    // The reference builds pencil's feather stack from POINTS, not from the
+    // footprint path the engine now ships — which is what makes this a check
+    // rather than a tautology, and why the goldens do not move. It must still be
+    // three layers, not one flat fill, or the stroke ends at a hard vector edge.
     #[test]
-    fn pencil_is_a_feather_stack_the_engine_ships_no_path_for() {
+    fn pencil_is_a_feather_stack_over_the_footprint_the_engine_ships() {
         let pencil = item(ToolType::Pencil, swell());
-        assert!(pencil.path_d.is_none(), "the engine ships no pencil path");
-        let pixmap = render_page(&[pencil], 140.0, 60.0, 2.0);
+        let footprint = pencil.path_d.clone().expect("pencil ships its footprint");
+        assert!(pencil.path_fill, "the footprint is a filled ribbon");
+        let joins = pencil.path_joins.clone();
+        let stack = render_page(&[pencil], 140.0, 60.0, 2.0);
+
         // The outer layer is the widest and the faintest, so the stroke has to
         // show partial coverage well below full alpha somewhere on its edge.
-        let alphas: Vec<u8> = pixmap
+        let alphas: Vec<u8> = stack
             .pixels()
             .iter()
             .map(|pixel| pixel.alpha())
@@ -555,6 +559,34 @@ mod tests {
             .collect();
         assert!(alphas.iter().any(|alpha| *alpha < 120), "no feathered edge");
         assert!(alphas.iter().any(|alpha| *alpha > 200), "no solid core");
+
+        // "Where the ink is": filling the shipped footprint alone covers the
+        // same pixels the three-layer stack does. A host that draws the path and
+        // textures it from `grain_seed` is therefore inking the right region.
+        let mut filled = Pixmap::new(stack.width(), stack.height()).expect("a pixmap");
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        paint.set_color(Color::BLACK);
+        for path in [Some(footprint.as_str()), joins.as_deref()].into_iter().flatten() {
+            if let Some(path) = parse_path(path) {
+                filled.fill_path(
+                    &path,
+                    &paint,
+                    FillRule::Winding,
+                    Transform::from_scale(2.0, 2.0),
+                    None,
+                );
+            }
+        }
+        let (footprint_px, stack_px) = (inked(&filled), inked(&stack));
+        let drift = (footprint_px as f64 - stack_px as f64).abs() / stack_px as f64;
+        assert!(
+            drift <= 0.01,
+            "footprint covers {footprint_px}px, the feather stack {stack_px}px ({:.2}%)",
+            drift * 100.0
+        );
     }
 
     // Near-opaque fountain ink snaps to fully opaque — paint the host owns and

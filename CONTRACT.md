@@ -34,8 +34,8 @@ every stroke. Both halves of that are gone.
 | **Touch drawing allowed** | host, per event | `InputEvent::allow_touch_drawing` | Host wins. It depends on the host's input-source classification, which the engine cannot see. |
 | **Coordinate mapping** (screen → page) | host | `InputEvent::x` / `y`, plus `scale` / `offset_x` / `offset_y` | Host wins. Only the host knows its own layout, zoom and device pixel ratio. The native overlay mirrors the page rect for the same reason (`OverlayRoute`). The engine applies `(xy - offset) / scale` to every event, so a host that has already mapped to page space sends the identity viewport (`scale: 1`, zero offsets) — which is what both of InkDesk's input paths do. Coordinates are clamped to ±`geometry::MAX_COORDINATE` on the way in; see "the one rule about floats" below. |
 | **Page bounds** (page size, which page is current) | engine | `WritingEngine::new` / `add_page` set the size; `set_current_page`, or `InputEvent::page_id` on any event | Engine wins. A non-empty `page_id` on an event switches the current page — cheap and unambiguous, because the host is the only thing that can know which page was touched. |
-| **Ink geometry** (resampling, smoothing, taper, ribbon construction) | engine | `RenderItem::path_d` / `path_joins` / `path_fill` on every committed item | Engine wins. The host draws the path it is given and does not rebuild it. Byte-gated against the reference implementation in `tests/ink_path_parity.rs`. |
-| **Ink appearance the engine cannot rasterize** (pencil graphite grain, blend mode) | engine describes, host renders | `RenderItem::blend_mode`, `RenderItem::grain_seed` | Engine wins on the *parameters*. The host chooses how to realize them (an SVG mask, a canvas pattern), but must not invent the values — it used to special-case `tool === 'pencil'` for blend and fall back to `stroke_id` for the grain seed, and both are now stated. |
+| **Ink geometry** (resampling, smoothing, taper, ribbon construction) | engine | `RenderItem::path_d` / `path_joins` / `path_fill` on every committed item, for **every** ink tool | Engine wins. The host draws the path it is given and does not rebuild it. Byte-gated against the reference implementation in `tests/ink_path_parity.rs`. |
+| **Ink appearance the engine cannot rasterize** (pencil graphite grain, blend mode) | engine describes, host renders | `RenderItem::blend_mode`, `RenderItem::grain_seed`, over the footprint `path_d` gives (see "Every ink tool ships a path") | Engine wins on the *parameters*. The host chooses how to realize them (an SVG mask, a canvas pattern), but must not invent the values — it used to special-case `tool === 'pencil'` for blend and fall back to `stroke_id` for the grain seed, and both are now stated. |
 | **Appearance realisation** (what the geometry and the parameters above actually look like as pixels) | engine | `render::reference::render_page` (feature `reference-renderer`), and the golden images in `tests/fixtures/reference_png/` | Reference renderer defines it; hosts match it within the stated tolerance. It is a rasterizer of record, not a display path — a host draws from `RenderItem` and never asks the engine for pixels. Two exceptions it does **not** define, and does not pretend to: text items (they need a font) and the pencil's graphite grain (a raster texture that lives in the host). `frontend/tests/reference-render-parity.cjs` states the tolerance and measures it: no pixel fully covered on both sides may differ, the inked bounding box may not move by more than 1px, and coverage may not differ by more than 5%. Antialiasing fringe is where a host is allowed to disagree, and only there. |
 | **Wet ink** (the stroke under the pen, before commit) | host | `RenderItem::is_preview`; preview items carry no `path_d` | Host wins. It renders transient geometry at frame rate against a stroke the engine has not committed. The engine still emits preview packets so the host knows what it has accepted. A pointer cancel/leave DISCARDS the wet stroke and names it in `RenderPacket::discarded_stroke_ids` so the host can un-draw it. |
 | **Undo / redo** | engine | `undo()` / `redo()`; `can_undo()` / `can_redo()` for enablement | Engine wins. The host has no shadow stack — it asks. Gestures and keyboard shortcuts are host concerns that resolve to these two calls. |
@@ -66,32 +66,35 @@ handle covers open, set tool, draw, render and self-check. There is deliberately
 no `writing_engine_set_tool_style_json` for the single-document half: that
 surface is the one to shrink.
 
-## Pencil is the one tool a host cannot draw from the packet
+## Every ink tool ships a path
 
-The ownership table says the engine owns ink geometry and the host "draws the
-path it is given and does not rebuild it". For pencil there is no path to draw:
-`build_ink_path` returns `None` for it by design, because its look is a feather
-stack under a host-owned grain texture rather than one ribbon. So the two halves
-of that row cannot both be satisfied — a host must rebuild the geometry the
-contract tells it not to rebuild, and the rebuild cannot come out right.
+`RenderItem::path_d` is not optional per tool: every tool that puts ink on the
+page ships one, and the host draws it. There is no tool whose geometry the host
+is expected to derive for itself — deriving it is the thing the "Ink geometry"
+row exists to prevent, and a tool that shipped nothing would force exactly that.
 
-Measured, on `canvases/_shared/events/pencil.json`: the reference renderer's
-pencil ends at page x ≈ 534, while the last `render_point` the packet carries is
-at x = 540, and `bounding_box` (width-inflated from the raw points) reaches
-542.4. The six units are arc-length resampling and end tapering, both of which
-happen inside `variable_width_ribbon` after `render_points` is handed over.
-Nothing in the packet reports them, so a host reconstructing the footprint from
-`render_points` overshoots the ink by half a stroke width or more at each end.
+**Pencil ships its footprint.** Its *appearance* is three nested feather layers
+under a paper-grain texture, and that stays host-owned — but where the graphite
+sits is geometry, so the engine says it. `path_d` / `path_joins` carry
+`PENCIL_FEATHER_LAYERS[0]`, the widest layer, whose width factor is 1.00; the
+host draws that footprint and textures it from `blend_mode` and `grain_seed`.
+The two inner layers are the host's own softening of an edge it already knows.
 
-A Rust host can call `render::ink_path::variable_width_ribbon` and match exactly;
-that is what `canvases/rust-direct2d` does. **A host on the C ABI cannot** — the
-builder is not exported, and porting it would be the host reimplementing ink
-geometry, which is the thing this row exists to prevent.
+This is not an approximation of the appearance, it is the exact outline of it:
+the footprint and the reference renderer's outer layer come out of the same
+`ribbon_paths_from(&samples, &half_widths)` call, so they are the same two
+strings. The gate is in `render::reference`
+(`pencil_is_a_feather_stack_over_the_footprint_the_engine_ships`): filling the
+shipped path alone covers the feather stack's pixels to within 1%, and the forty
+golden PNGs do not move, because the reference still builds its stack from
+`render_points` rather than from the path.
 
-Until the engine ships pencil a footprint path (the honest fix: it already builds
-that ribbon for the reference renderer), pencil parity for a non-Rust host is
-approximate, and `canvases/_shared/check.sh` gates it on bounding box and
-coverage only.
+The rule this replaces was that pencil shipped no path and a host rebuilt the
+footprint from `render_points`. That could not be made to work: the ribbon is
+arc-length resampled and end-tapered *after* those points, so a rebuild
+overshot the ink by six page units at the end of the shared pencil fixture, with
+nothing in the packet reporting it. A Rust host could call
+`variable_width_ribbon` and match; a host on the C ABI had no way at all.
 
 ## A stroke owns its tool
 
