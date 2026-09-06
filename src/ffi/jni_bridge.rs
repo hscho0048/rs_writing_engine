@@ -18,7 +18,9 @@
 //! rather than shipping pixels back to the host to be compared.
 
 use jni::objects::{JClass, JString};
-use jni::sys::{jbyteArray, jfloat, jlong};
+use jni::sys::{jfloat, jlong};
+#[cfg(feature = "reference-renderer")]
+use jni::sys::jbyteArray;
 use jni::JNIEnv;
 
 use crate::engine::workspace_engine::{PageViewRequest, WorkspaceEngine};

@@ -123,6 +123,17 @@ writing_engine_free_string(packet_json);
 writing_engine_free(engine);
 ```
 
+A host that watches the packet every pointer event returns already has the page.
+`writing_workspace_render_pages_json` is for the times it does not — on open, or
+when a page scrolls into view — and asks for whole pages rather than the change
+to them. It takes an array of `{document_id, page_id}` and answers with an array
+of `{document_id, page_id, packet}`, each `packet` being the same `RenderPacket`
+a pointer event returns:
+
+```json
+[{"document_id": "document_001", "page_id": "page_001"}]
+```
+
 `event_json` is one `InputEvent`. Most of its `Option` fields carry no serde
 default, so they are **required** — present with an explicit `null` where there
 is no value — and a missing one is a parse error, not a `None`:
@@ -140,6 +151,12 @@ is no value — and a missing one is a parse error, not a `None`:
 Everything else on `InputEvent` (`buttons`, `eraser_mode`, `temporary_tool_type`,
 `allow_touch_drawing`, the audio fields, …) does default and may be omitted.
 `tool_type` is informational: see CONTRACT.md, "Active tool".
+
+`tilt_x`, `tilt_y`, `azimuth`, `altitude` and `twist` are **degrees**, clamped to
+±360 on the way in (`StrokePoint::from_event`); `pressure` is 0..1. Worth saying
+because the platforms disagree: a browser hands a host degrees already, and
+Android hands it `AXIS_TILT` and `getOrientation()` in radians, so an Android
+embedder converts and a web one does not.
 
 Since `tool_type` cannot select the tool, the tool has to be pushed, and
 `writing_workspace_set_tool_style_json(workspace, document_id, json)` is how.
