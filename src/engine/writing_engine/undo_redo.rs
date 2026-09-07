@@ -71,7 +71,10 @@ impl WritingEngine {
                 page_id,
                 quarter_turns,
             } => {
-                self.turn_page(page_id, 4 - quarter_turns);
+                // `% 4` first: quarter_turns is u8, so an out-of-range value (or a
+                // recorded 4) underflowed the subtraction. turn_page re-mods, so 4
+                // means "no turn".
+                self.turn_page(page_id, 4 - quarter_turns % 4);
                 self.render_page(page_id)
             }
             Command::RestorePage { page_id } => {
