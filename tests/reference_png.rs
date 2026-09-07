@@ -119,6 +119,7 @@ fn item_for(case: &serde_json::Value) -> RenderItem {
             .filter(|path| !path.joins.is_empty())
             .map(|path| path.joins.clone()),
         path_fill: path.as_ref().is_some_and(|path| path.fill),
+        text_rotation: 0.0,
     }
 }
 

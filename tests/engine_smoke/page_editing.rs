@@ -253,3 +253,61 @@ fn rotate_page_counter_clockwise_maps_points_and_undoes() {
     let page = engine.document().get_page("page_002").unwrap();
     assert_eq!((page.width, page.height, page.rotation), (720.0, 960.0, 0.0));
 }
+
+#[test]
+fn rotate_page_turns_typed_text_glyphs_with_the_page() {
+    // A text anchor's points hold only its position, so nothing in the point
+    // remap tells the host to turn the glyphs — `text_rotation` does.
+    let mut document = three_page_document();
+    let mut text = Stroke::new(
+        "stroke_0000000000000009".to_string(),
+        "page_002".to_string(),
+        ToolType::Text,
+        StrokeStyle::pen("#222222", 16.0),
+        vec![StrokePoint::new(30.0, 40.0, 1)],
+        1,
+    );
+    text.text = Some("hello".to_string());
+    document
+        .get_page_mut("page_002")
+        .unwrap()
+        .add_stroke(text);
+    let mut engine = WritingEngine::from_document(document);
+
+    let text_rotation = |engine: &WritingEngine| {
+        engine
+            .document()
+            .get_page("page_002")
+            .unwrap()
+            .strokes
+            .iter()
+            .find(|stroke| stroke.tool_type == ToolType::Text)
+            .expect("text stroke is still there")
+            .text_rotation
+    };
+
+    let packet = engine.rotate_page("page_002", true).expect("rotate");
+    assert_eq!(text_rotation(&engine), 90.0);
+    let item = packet
+        .render_items
+        .iter()
+        .find(|item| item.tool_type == ToolType::Text)
+        .expect("the packet carries the text item");
+    assert_eq!(item.text_rotation, 90.0, "the host is told to turn the glyphs");
+    // The pen stroke on the same page rotates through its points alone.
+    let pen = packet
+        .render_items
+        .iter()
+        .find(|item| item.tool_type == ToolType::Pen)
+        .expect("the packet carries the pen item");
+    assert_eq!(pen.text_rotation, 0.0);
+
+    engine.undo();
+    assert_eq!(text_rotation(&engine), 0.0, "undo turns the glyphs back");
+
+    engine.redo();
+    for _ in 0..3 {
+        engine.rotate_page("page_002", true);
+    }
+    assert_eq!(text_rotation(&engine), 0.0, "four turns return to 0");
+}

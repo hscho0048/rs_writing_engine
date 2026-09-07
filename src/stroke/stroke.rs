@@ -44,6 +44,10 @@ fn parse_generated_stroke_id(stroke_id: &str) -> Option<u64> {
     stroke_id.strip_prefix("stroke_")?.parse().ok()
 }
 
+pub(crate) fn is_zero_f32(value: &f32) -> bool {
+    *value == 0.0
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stroke {
     pub stroke_id: String,
@@ -64,6 +68,12 @@ pub struct Stroke {
     /// documents saved before text support unchanged (they load as `None`).
     #[serde(default)]
     pub text: Option<String>,
+    /// Whole-quarter-turn rotation of the typed glyphs, in degrees (0/90/180/270),
+    /// advanced by `PageData::rotate_clockwise`. Only `ToolType::Text` uses it —
+    /// every other tool's ink rotates through its points alone. `skip_serializing_if`
+    /// keeps documents without a rotated text anchor byte-identical to before.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub text_rotation: f32,
     /// Cached tessellation (see `TessellationCache`). Derived data — never
     /// serialized, ignored in equality, and rebuilt lazily on render.
     #[serde(skip)]
@@ -93,6 +103,7 @@ impl Stroke {
             audio_session_id: None,
             owner_id: None,
             text: None,
+            text_rotation: 0.0,
             tessellation: TessellationCache::default(),
         }
     }

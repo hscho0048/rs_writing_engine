@@ -160,6 +160,15 @@ pub struct RenderItem {
     /// `stroke_id` and guess. `Some` only for pencil.
     #[serde(default)]
     pub grain_seed: Option<String>,
+    /// Quarter-turn rotation of a text item's glyphs, in degrees (0/90/180/270),
+    /// mirroring `Stroke::text_rotation`. The host rotates the glyphs about the
+    /// anchor point; 0 for every non-text item.
+    ///
+    /// No `skip_serializing_if`, for the same reason `points_start` has none: the
+    /// packet travels over bincode, a non-self-describing format where an omitted
+    /// field desyncs the decoder. Last field, so the JS decoder reads it last.
+    #[serde(default)]
+    pub text_rotation: f32,
 }
 
 impl RenderItem {
@@ -223,6 +232,7 @@ impl RenderItem {
             path_fill: ink_path.as_ref().is_some_and(|path| path.fill),
             grain_seed: matches!(stroke.tool_type, ToolType::Pencil)
                 .then(|| stroke.stroke_id.clone()),
+            text_rotation: stroke.text_rotation,
         }
     }
 

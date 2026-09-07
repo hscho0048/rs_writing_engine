@@ -425,6 +425,7 @@ mod tests {
                 BlendMode::Normal
             },
             grain_seed: (tool == ToolType::Pencil).then(|| "stroke_1".to_string()),
+            text_rotation: 0.0,
             tool_type: tool,
             color: "#1D3F8F".to_string(),
             width: 4.0,

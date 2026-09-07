@@ -4,6 +4,7 @@ use crate::geometry::Rect;
 use crate::pdf::pdf_annotation::AnnotationData;
 use crate::storage::spatial_index::SpatialIndex;
 use crate::stroke::stroke::{next_stroke_id, Stroke};
+use crate::tool::tool_type::ToolType;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageData {
@@ -134,7 +135,9 @@ impl PageData {
     /// Rotate the page 90° clockwise in place: size swaps, `rotation` advances,
     /// and every stroke point / annotation rect maps (x, y) → (H − y, x) with H
     /// the pre-rotation height, so ink stays glued to what it was written over.
-    // ponytail: text anchors rotate their position only; glyphs stay upright.
+    /// A text anchor's points carry only its position, so the glyphs need their
+    /// own quarter turn (`Stroke::text_rotation`) on top of the point remap —
+    /// without it typed text stays upright while handwriting turns 90°.
     pub fn rotate_clockwise(&mut self) {
         let old_height = self.height;
         for stroke in &mut self.strokes {
@@ -142,6 +145,9 @@ impl PageData {
                 let (x, y) = (point.x, point.y);
                 point.x = old_height - y;
                 point.y = x;
+            }
+            if stroke.tool_type == ToolType::Text {
+                stroke.text_rotation = (stroke.text_rotation + 90.0).rem_euclid(360.0);
             }
             stroke.refresh_metrics();
         }
