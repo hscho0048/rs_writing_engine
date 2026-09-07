@@ -15,7 +15,6 @@ fn pen_stroke(id: &str, page_id: &str) -> Stroke {
     )
 }
 
-#[allow(dead_code)]
 fn page_ids(engine: &WritingEngine) -> Vec<String> {
     engine
         .document()
@@ -25,7 +24,6 @@ fn page_ids(engine: &WritingEngine) -> Vec<String> {
         .collect()
 }
 
-#[allow(dead_code)]
 fn visible_page_ids(engine: &WritingEngine) -> Vec<String> {
     engine
         .document()
@@ -61,4 +59,53 @@ fn cloned_as_deep_copies_content_under_a_new_identity() {
     assert_eq!((copy.width, copy.height), (source.width, source.height));
     assert!(copy.selected_stroke_ids.is_empty());
     assert!(!copy.is_deleted);
+}
+
+#[test]
+fn add_page_is_undoable_and_redoable() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+    assert!(!engine.can_undo());
+
+    engine.add_page("page_004", 720.0, 960.0);
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003", "page_004"]);
+    assert_eq!(engine.current_page_id(), "page_004");
+    assert!(engine.can_undo(), "add_page must be recorded");
+
+    engine.undo();
+    assert_eq!(page_ids(&engine), vec!["page_001", "page_002", "page_003"], "undo removes the page entirely");
+    assert_ne!(engine.current_page_id(), "page_004", "current page moves off the removed page");
+
+    engine.redo();
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003", "page_004"]);
+}
+
+#[test]
+fn soft_delete_is_undoable_and_redoable() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+
+    assert!(engine.soft_delete_page("page_002"));
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_003"]);
+    assert!(engine.can_undo(), "soft delete must be recorded");
+
+    engine.undo();
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    assert_eq!(engine.document().pages[1].strokes.len(), 1, "content survives delete+undo");
+
+    engine.redo();
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_003"]);
+}
+
+#[test]
+fn add_page_that_revives_a_deleted_id_records_nothing_new() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+    engine.soft_delete_page("page_003");
+    engine.undo(); // history: empty
+    assert!(!engine.can_undo());
+    engine.soft_delete_page("page_003");
+    // Reviving through add_page is the legacy `ensure` path — it must not push an
+    // AddPage whose undo would hard-remove a page that had content.
+    engine.add_page("page_003", 720.0, 960.0);
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    engine.undo(); // undoes the soft delete, not an AddPage
+    assert_eq!(page_ids(&engine).len(), 3);
 }

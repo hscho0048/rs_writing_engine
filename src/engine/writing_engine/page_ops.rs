@@ -1,6 +1,7 @@
 use super::WritingEngine;
 use crate::history::command::Command;
 use crate::render::render_packet::RenderPacket;
+use crate::storage::page_data::PageData;
 
 impl WritingEngine {
     pub(super) fn empty_current_page_packet(&self) -> RenderPacket {
@@ -23,9 +24,99 @@ impl WritingEngine {
         height: f32,
     ) -> RenderPacket {
         let page_id = page_id.into();
+        let is_new = !self
+            .current_document
+            .pages
+            .iter()
+            .any(|page| page.page_id == page_id);
         self.current_document.ensure_page(&page_id, width, height);
         self.current_page_id = page_id.clone();
+        // Reviving a soft-deleted id through `ensure_page` is the legacy path and
+        // stays unrecorded: an AddPage undo hard-removes, which would destroy the
+        // revived page's content.
+        if is_new {
+            self.record_add_page(&page_id);
+        }
         RenderPacket::full_page(page_id, &[], self.bump_revision())
+    }
+
+    /// Snapshot a just-created page into history. Must be called after the page
+    /// is at its final position.
+    pub(super) fn record_add_page(&mut self, page_id: &str) {
+        let Some(visible_index) = self.visible_index_of(page_id) else {
+            return;
+        };
+        let Some(snapshot) = self.current_document.get_page(page_id).cloned() else {
+            return;
+        };
+        self.undo_redo_manager.record(Command::AddPage {
+            page_id: page_id.to_string(),
+            visible_index,
+            snapshot: Box::new(snapshot),
+        });
+    }
+
+    /// 0-based index among non-deleted pages, None for unknown/deleted ids.
+    pub(super) fn visible_index_of(&self, page_id: &str) -> Option<usize> {
+        let position = self
+            .current_document
+            .pages
+            .iter()
+            .position(|page| page.page_id == page_id && !page.is_deleted)?;
+        Some(
+            self.current_document.pages[..position]
+                .iter()
+                .filter(|page| !page.is_deleted)
+                .count(),
+        )
+    }
+
+    /// Physically remove a page (any state). Used only by AddPage undo — user
+    /// deletes are soft. Moves the current page off the removed one.
+    pub(super) fn remove_page_hard(&mut self, page_id: &str) -> bool {
+        let before = self.current_document.pages.len();
+        self.current_document
+            .pages
+            .retain(|page| page.page_id != page_id);
+        let removed = self.current_document.pages.len() != before;
+        if removed && self.current_page_id == page_id {
+            self.settle_current_page();
+        }
+        removed
+    }
+
+    /// Re-insert a snapshot at a visible index (AddPage redo). No-op if the id
+    /// already exists, keeping the "page_id is unique" invariant.
+    pub(super) fn insert_snapshot(&mut self, snapshot: &PageData, visible_index: usize) {
+        if self
+            .current_document
+            .pages
+            .iter()
+            .any(|page| page.page_id == snapshot.page_id)
+        {
+            return;
+        }
+        self.current_document.pages.push(snapshot.clone());
+        self.move_page(&snapshot.page_id, visible_index);
+    }
+
+    /// Point `current_page_id` at the first visible page when it no longer
+    /// resolves (same rule `soft_delete_page` has always used).
+    pub(super) fn settle_current_page(&mut self) {
+        let still_visible = self
+            .current_document
+            .get_page(&self.current_page_id)
+            .is_some();
+        if still_visible {
+            return;
+        }
+        self.current_page_id = self
+            .current_document
+            .pages
+            .iter()
+            .find(|page| !page.is_deleted)
+            .map(|page| page.page_id.clone())
+            .unwrap_or_else(|| "page_001".to_string());
     }
 
     pub fn set_current_page(&mut self, page_id: &str) -> RenderPacket {
@@ -38,25 +129,31 @@ impl WritingEngine {
         RenderPacket::full_page(page_id.to_string(), &page.strokes, revision)
     }
 
+    /// Soft delete (flag only, slot kept) — recorded, so it is undoable.
     pub fn soft_delete_page(&mut self, page_id: &str) -> bool {
+        let deleted = self.mark_page_deleted(page_id);
+        if deleted {
+            self.undo_redo_manager.record(Command::DeletePage {
+                page_id: page_id.to_string(),
+            });
+        }
+        deleted
+    }
+
+    /// The flag flip behind `soft_delete_page`, unrecorded — shared with redo.
+    pub(super) fn mark_page_deleted(&mut self, page_id: &str) -> bool {
         let deleted = self
             .current_document
             .pages
             .iter_mut()
-            .find(|page| page.page_id == page_id)
+            .find(|page| page.page_id == page_id && !page.is_deleted)
             .map(|page| {
                 page.is_deleted = true;
                 true
             })
             .unwrap_or(false);
-        if deleted && self.current_page_id == page_id {
-            self.current_page_id = self
-                .current_document
-                .pages
-                .iter()
-                .find(|page| !page.is_deleted)
-                .map(|page| page.page_id.clone())
-                .unwrap_or_else(|| "page_001".to_string());
+        if deleted {
+            self.settle_current_page();
         }
         deleted
     }

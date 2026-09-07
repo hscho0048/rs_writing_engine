@@ -59,6 +59,14 @@ impl WritingEngine {
                 self.move_page(page_id, *from_index);
                 RenderPacket::empty(page_id.clone(), self.bump_revision())
             }
+            Command::AddPage { page_id, .. } => {
+                self.remove_page_hard(page_id);
+                RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
+            }
+            Command::DeletePage { page_id } => {
+                self.restore_page(page_id);
+                RenderPacket::empty(page_id.clone(), self.bump_revision())
+            }
             _ => self.empty_current_page_packet(),
         }
     }
@@ -205,6 +213,18 @@ impl WritingEngine {
             } => {
                 self.move_page(page_id, *to_index);
                 RenderPacket::empty(page_id.clone(), self.bump_revision())
+            }
+            Command::AddPage {
+                page_id,
+                visible_index,
+                snapshot,
+            } => {
+                self.insert_snapshot(snapshot, *visible_index);
+                RenderPacket::empty(page_id.clone(), self.bump_revision())
+            }
+            Command::DeletePage { page_id } => {
+                self.mark_page_deleted(page_id);
+                RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
             }
             _ => self.empty_current_page_packet(),
         }

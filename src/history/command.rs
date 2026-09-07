@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::storage::page_data::PageData;
 use crate::stroke::stroke::Stroke;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,8 +69,13 @@ pub enum Command {
         page_id: String,
         annotation_id: String,
     },
+    /// A page that did not exist before (append, insert, duplicate). `snapshot` is
+    /// the page as created, so redo after undo restores a duplicate's content;
+    /// `visible_index` is where it landed among non-deleted pages.
     AddPage {
         page_id: String,
+        visible_index: usize,
+        snapshot: Box<PageData>,
     },
     DeletePage {
         page_id: String,
