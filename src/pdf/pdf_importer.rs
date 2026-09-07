@@ -84,7 +84,8 @@ pub fn import_pdf_document(
 /// Per-page (visual_width, visual_height, rotation_degrees), one entry per `/Type
 /// /Page` object in byte order. For each page the scanner reads that page's own
 /// `/MediaBox` and `/Rotate` from the window up to the next page marker; a missing
-/// value falls back to the document's first `/MediaBox` / rotation 0 (an inheritance
+/// value falls back to the document's first `/MediaBox` / the `/Pages` node's
+/// `/Rotate` (an inheritance
 /// approximation). Rotation is normalized to 0/90/180/270; on 90/270 the width/height
 /// are swapped so the stored dims are the displayed (viewport) dims.
 ///
@@ -103,6 +104,7 @@ fn detect_page_geometry(pdf_bytes: &[u8], fallback: (f32, f32)) -> Vec<(f32, f32
     }
 
     let first_media = media_box_in(pdf_bytes).unwrap_or(fallback);
+    let parent_rotation = parent_rotation_in(pdf_bytes);
     let mut pages = Vec::with_capacity(markers.len());
     for (position, &start) in markers.iter().enumerate() {
         let end = markers
@@ -111,7 +113,7 @@ fn detect_page_geometry(pdf_bytes: &[u8], fallback: (f32, f32)) -> Vec<(f32, f32
             .unwrap_or(pdf_bytes.len());
         let window = &pdf_bytes[start..end.min(pdf_bytes.len())];
         let (media_width, media_height) = media_box_in(window).unwrap_or(first_media);
-        let rotation = rotation_in(window).unwrap_or(0.0);
+        let rotation = rotation_in(window).unwrap_or(parent_rotation);
         let (width, height) = if rotation as i32 == 90 || rotation as i32 == 270 {
             (media_height, media_width)
         } else {
@@ -120,6 +122,28 @@ fn detect_page_geometry(pdf_bytes: &[u8], fallback: (f32, f32)) -> Vec<(f32, f32
         pages.push((width.max(1.0), height.max(1.0), rotation));
     }
     pages
+}
+
+/// `/Rotate` on the page-tree root (`/Type /Pages`), which pages inherit when they
+/// carry no `/Rotate` of their own. 0.0 when there is no `/Pages` node or no value.
+fn parent_rotation_in(pdf_bytes: &[u8]) -> f32 {
+    let mut cursor = 0;
+    while let Some(index) = find_bytes(pdf_bytes, b"/Type", cursor) {
+        // The value, not the key: `/Type /Catalog /Pages 2 0 R` also contains
+        // `/Pages`, so require it right after `/Type`.
+        let tail = &pdf_bytes[index + b"/Type".len()..pdf_bytes.len().min(index + 48)];
+        if tail
+            .iter()
+            .position(|byte| !byte.is_ascii_whitespace())
+            .is_some_and(|start| tail[start..].starts_with(b"/Pages"))
+        {
+            let end = find_bytes(pdf_bytes, b"/Type", index + b"/Type".len())
+                .unwrap_or(pdf_bytes.len());
+            return rotation_in(&pdf_bytes[index..end]).unwrap_or(0.0);
+        }
+        cursor = index + b"/Type".len();
+    }
+    0.0
 }
 
 /// First `/MediaBox [x0 y0 x1 y1]` in `bytes` as (width, height), or None.
@@ -260,6 +284,46 @@ mod tests {
                 document.pages[2].rotation
             ),
             (792.0, 612.0, 270.0)
+        );
+    }
+
+    #[test]
+    fn inherits_rotation_from_pages_parent() {
+        let bytes = br#"%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Count 2 /Rotate 90 /Kids [3 0 R 4 0 R] >> endobj
+3 0 obj << /Type /Page /MediaBox [0 0 200 300] >> endobj
+4 0 obj << /Type /Page /MediaBox [0 0 200 300] >> endobj
+"#;
+        let document = import_pdf_document(bytes, options()).expect("valid pdf imports");
+        assert_eq!(document.pages.len(), 2);
+        for page in &document.pages {
+            assert_eq!((page.width, page.height, page.rotation), (300.0, 200.0, 90.0));
+        }
+
+        // An inline `/Rotate 0` on a page overrides the inherited 90.
+        let bytes = br#"%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Count 2 /Rotate 90 /Kids [3 0 R 4 0 R] >> endobj
+3 0 obj << /Type /Page /MediaBox [0 0 200 300] >> endobj
+4 0 obj << /Type /Page /MediaBox [0 0 200 300] /Rotate 0 >> endobj
+"#;
+        let document = import_pdf_document(bytes, options()).expect("valid pdf imports");
+        assert_eq!(
+            (
+                document.pages[0].width,
+                document.pages[0].height,
+                document.pages[0].rotation
+            ),
+            (300.0, 200.0, 90.0)
+        );
+        assert_eq!(
+            (
+                document.pages[1].width,
+                document.pages[1].height,
+                document.pages[1].rotation
+            ),
+            (200.0, 300.0, 0.0)
         );
     }
 
