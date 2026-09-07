@@ -170,6 +170,8 @@ mod eraser;
 mod lasso;
 #[path = "engine_smoke/page_reordering.rs"]
 mod page_reordering;
+#[path = "engine_smoke/page_editing.rs"]
+mod page_editing;
 #[path = "engine_smoke/pointer.rs"]
 mod pointer;
 #[path = "engine_smoke/stroke_latch.rs"]

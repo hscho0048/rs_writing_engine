@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::geometry::Rect;
 use crate::pdf::pdf_annotation::AnnotationData;
 use crate::storage::spatial_index::SpatialIndex;
-use crate::stroke::stroke::Stroke;
+use crate::stroke::stroke::{next_stroke_id, Stroke};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageData {
@@ -106,5 +106,28 @@ impl PageData {
             .into_iter()
             .map(|index| &self.strokes[index])
             .collect()
+    }
+
+    /// Deep copy under a new identity, for page duplication. Strokes and
+    /// annotations are re-stamped with the new page id and strokes get fresh ids
+    /// (stroke ids are document-unique: search entries and audio links key on
+    /// them). Selection is dropped and the spatial index rebuilds lazily.
+    // ponytail: annotation ids are kept as-is — annotations are per-page and
+    // nothing indexes them document-wide yet.
+    pub fn cloned_as(&self, page_id: impl Into<String>) -> Self {
+        let page_id = page_id.into();
+        let mut copy = self.clone();
+        copy.page_id = page_id.clone();
+        for stroke in &mut copy.strokes {
+            stroke.page_id = page_id.clone();
+            stroke.stroke_id = next_stroke_id();
+        }
+        for annotation in &mut copy.annotations {
+            annotation.page_id = page_id.clone();
+        }
+        copy.selected_stroke_ids.clear();
+        copy.is_deleted = false;
+        copy.spatial_index = SpatialIndex::default();
+        copy
     }
 }
