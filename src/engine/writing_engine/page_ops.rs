@@ -202,19 +202,24 @@ impl WritingEngine {
         count
     }
 
-    /// Clockwise quarter turn, recorded. Unknown/deleted ids → None.
-    pub fn rotate_page(&mut self, page_id: &str) -> Option<RenderPacket> {
-        self.turn_page_clockwise(page_id)?;
+    /// One quarter turn, clockwise or counter-clockwise (= three clockwise turns),
+    /// recorded as a single history entry. Unknown/deleted ids → None.
+    pub fn rotate_page(&mut self, page_id: &str, clockwise: bool) -> Option<RenderPacket> {
+        let quarter_turns: u8 = if clockwise { 1 } else { 3 };
+        self.turn_page(page_id, quarter_turns)?;
         self.undo_redo_manager.record(Command::RotatePage {
             page_id: page_id.to_string(),
+            quarter_turns,
         });
         Some(self.render_page(page_id))
     }
 
-    /// The unrecorded turn shared by rotate_page and its undo/redo arms.
-    pub(super) fn turn_page_clockwise(&mut self, page_id: &str) -> Option<()> {
+    /// `quarter_turns` unrecorded clockwise turns; shared by rotate_page and undo/redo.
+    pub(super) fn turn_page(&mut self, page_id: &str, quarter_turns: u8) -> Option<()> {
         let page = self.current_document.get_page_mut(page_id)?;
-        page.rotate_clockwise();
+        for _ in 0..(quarter_turns % 4) {
+            page.rotate_clockwise();
+        }
         Some(())
     }
 

@@ -67,10 +67,11 @@ impl WritingEngine {
                 self.mark_page_restored(page_id);
                 RenderPacket::empty(page_id.clone(), self.bump_revision())
             }
-            Command::RotatePage { page_id } => {
-                for _ in 0..3 {
-                    self.turn_page_clockwise(page_id);
-                }
+            Command::RotatePage {
+                page_id,
+                quarter_turns,
+            } => {
+                self.turn_page(page_id, 4 - quarter_turns);
                 self.render_page(page_id)
             }
             Command::RestorePage { page_id } => {
@@ -237,8 +238,11 @@ impl WritingEngine {
                 self.mark_page_deleted(page_id);
                 RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
             }
-            Command::RotatePage { page_id } => {
-                self.turn_page_clockwise(page_id);
+            Command::RotatePage {
+                page_id,
+                quarter_turns,
+            } => {
+                self.turn_page(page_id, *quarter_turns);
                 self.render_page(page_id)
             }
             Command::RestorePage { page_id } => {

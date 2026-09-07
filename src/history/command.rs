@@ -85,9 +85,10 @@ pub enum Command {
     RestorePage {
         page_id: String,
     },
-    /// One clockwise quarter turn of a page. Undo applies three more.
+    /// Quarter turns clockwise (1 = 90° CW, 3 = 90° CCW). Undo applies 4 − n.
     RotatePage {
         page_id: String,
+        quarter_turns: u8,
     },
     ReorderPage {
         page_id: String,

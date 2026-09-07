@@ -202,7 +202,7 @@ fn rotate_page_swaps_size_maps_points_and_round_trips() {
     let before = engine.document().get_page("page_002").unwrap().clone();
     assert_eq!((before.width, before.height), (720.0, 960.0));
 
-    assert!(engine.rotate_page("page_002").is_some());
+    assert!(engine.rotate_page("page_002", true).is_some());
     let page = engine.document().get_page("page_002").unwrap();
     assert_eq!((page.width, page.height), (960.0, 720.0));
     assert_eq!(page.rotation, 90.0);
@@ -221,10 +221,35 @@ fn rotate_page_swaps_size_maps_points_and_round_trips() {
 
     engine.redo();
     assert_eq!(engine.document().get_page("page_002").unwrap().rotation, 90.0);
-    for _ in 0..3 { engine.rotate_page("page_002"); }
+    for _ in 0..3 { engine.rotate_page("page_002", true); }
     let page = engine.document().get_page("page_002").unwrap();
     assert_eq!(page.rotation, 0.0, "four turns return to 0");
     let p = &page.strokes[0].points[0];
     assert!((p.x - 10.0).abs() < 1e-3 && (p.y - 20.0).abs() < 1e-3);
-    assert!(engine.rotate_page("page_999").is_none());
+    assert!(engine.rotate_page("page_999", true).is_none());
+}
+
+#[test]
+fn rotate_page_counter_clockwise_maps_points_and_undoes() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+    assert!(engine.rotate_page("page_002", false).is_some());
+    let page = engine.document().get_page("page_002").unwrap();
+    assert_eq!((page.width, page.height), (960.0, 720.0));
+    assert_eq!(page.rotation, 270.0);
+    // CCW on a 720-wide page: (x, y) → (y, W − x); (10, 20) → (20, 710)
+    let p = &page.strokes[0].points[0];
+    assert!((p.x - 20.0).abs() < 1e-3 && (p.y - 710.0).abs() < 1e-3, "point rotated CCW: {p:?}");
+
+    engine.undo();
+    let page = engine.document().get_page("page_002").unwrap();
+    assert_eq!((page.width, page.height, page.rotation), (720.0, 960.0, 0.0));
+    let p = &page.strokes[0].points[0];
+    assert!((p.x - 10.0).abs() < 1e-3 && (p.y - 20.0).abs() < 1e-3);
+
+    engine.redo();
+    assert_eq!(engine.document().get_page("page_002").unwrap().rotation, 270.0);
+    // CW after CCW is the identity.
+    assert!(engine.rotate_page("page_002", true).is_some());
+    let page = engine.document().get_page("page_002").unwrap();
+    assert_eq!((page.width, page.height, page.rotation), (720.0, 960.0, 0.0));
 }
