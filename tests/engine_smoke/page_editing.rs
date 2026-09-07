@@ -195,3 +195,36 @@ fn soft_delete_pages_is_one_undo_step() {
     assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"], "one undo restores both");
     assert_eq!(engine.soft_delete_pages(&[]), 0);
 }
+
+#[test]
+fn rotate_page_swaps_size_maps_points_and_round_trips() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+    let before = engine.document().get_page("page_002").unwrap().clone();
+    assert_eq!((before.width, before.height), (720.0, 960.0));
+
+    assert!(engine.rotate_page("page_002").is_some());
+    let page = engine.document().get_page("page_002").unwrap();
+    assert_eq!((page.width, page.height), (960.0, 720.0));
+    assert_eq!(page.rotation, 90.0);
+    // (10,20) on a 960-tall page → (960-20, 10) = (940, 10)
+    let p = &page.strokes[0].points[0];
+    assert!((p.x - 940.0).abs() < 1e-3 && (p.y - 10.0).abs() < 1e-3, "point rotated CW: {p:?}");
+    assert!(page.strokes[0].bounding_box.x > 800.0, "bounding box was recomputed");
+    assert!(engine.can_undo());
+
+    engine.undo();
+    let page = engine.document().get_page("page_002").unwrap();
+    assert_eq!((page.width, page.height), (720.0, 960.0));
+    assert_eq!(page.rotation, 0.0);
+    let p = &page.strokes[0].points[0];
+    assert!((p.x - 10.0).abs() < 1e-3 && (p.y - 20.0).abs() < 1e-3, "undo restores the point: {p:?}");
+
+    engine.redo();
+    assert_eq!(engine.document().get_page("page_002").unwrap().rotation, 90.0);
+    for _ in 0..3 { engine.rotate_page("page_002"); }
+    let page = engine.document().get_page("page_002").unwrap();
+    assert_eq!(page.rotation, 0.0, "four turns return to 0");
+    let p = &page.strokes[0].points[0];
+    assert!((p.x - 10.0).abs() < 1e-3 && (p.y - 20.0).abs() < 1e-3);
+    assert!(engine.rotate_page("page_999").is_none());
+}

@@ -130,4 +130,32 @@ impl PageData {
         copy.spatial_index = SpatialIndex::default();
         copy
     }
+
+    /// Rotate the page 90° clockwise in place: size swaps, `rotation` advances,
+    /// and every stroke point / annotation rect maps (x, y) → (H − y, x) with H
+    /// the pre-rotation height, so ink stays glued to what it was written over.
+    // ponytail: text anchors rotate their position only; glyphs stay upright.
+    pub fn rotate_clockwise(&mut self) {
+        let old_height = self.height;
+        for stroke in &mut self.strokes {
+            for point in &mut stroke.points {
+                let (x, y) = (point.x, point.y);
+                point.x = old_height - y;
+                point.y = x;
+            }
+            stroke.refresh_metrics();
+        }
+        for annotation in &mut self.annotations {
+            let rect = annotation.target_rect;
+            annotation.target_rect = Rect::new(
+                old_height - (rect.y + rect.height),
+                rect.x,
+                rect.height,
+                rect.width,
+            );
+        }
+        std::mem::swap(&mut self.width, &mut self.height);
+        self.rotation = (self.rotation + 90.0).rem_euclid(360.0);
+        self.spatial_index.invalidate();
+    }
 }
