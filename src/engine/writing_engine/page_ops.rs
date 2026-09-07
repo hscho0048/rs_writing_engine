@@ -29,13 +29,22 @@ impl WritingEngine {
             .pages
             .iter()
             .any(|page| page.page_id == page_id);
+        let was_deleted = self
+            .current_document
+            .pages
+            .iter()
+            .find(|page| page.page_id == page_id)
+            .is_some_and(|page| page.is_deleted);
         self.current_document.ensure_page(&page_id, width, height);
         self.current_page_id = page_id.clone();
-        // Reviving a soft-deleted id through `ensure_page` is the legacy path and
-        // stays unrecorded: an AddPage undo hard-removes, which would destroy the
-        // revived page's content.
+        // Reviving a soft-deleted id through `ensure_page` is a restore and is
+        // recorded as one, so history never holds a stale DeletePage.
         if is_new {
             self.record_add_page(&page_id);
+        } else if was_deleted {
+            self.undo_redo_manager.record(Command::RestorePage {
+                page_id: page_id.clone(),
+            });
         }
         RenderPacket::full_page(page_id, &[], self.bump_revision())
     }
@@ -163,6 +172,17 @@ impl WritingEngine {
     /// page mapping — is preserved. Returns false for unknown ids and for
     /// pages that are not deleted, which makes repeated restores safe.
     pub fn restore_page(&mut self, page_id: &str) -> bool {
+        let restored = self.mark_page_restored(page_id);
+        if restored {
+            self.undo_redo_manager.record(Command::RestorePage {
+                page_id: page_id.to_string(),
+            });
+        }
+        restored
+    }
+
+    /// The flag flip behind `restore_page`, unrecorded — shared with undo/redo.
+    pub(super) fn mark_page_restored(&mut self, page_id: &str) -> bool {
         self.current_document
             .pages
             .iter_mut()

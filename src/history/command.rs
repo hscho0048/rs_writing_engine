@@ -80,6 +80,11 @@ pub enum Command {
     DeletePage {
         page_id: String,
     },
+    /// A soft-deleted page brought back (restore button, or add_page reviving an
+    /// id). Recorded so a later undo/redo never replays a stale DeletePage.
+    RestorePage {
+        page_id: String,
+    },
     ReorderPage {
         page_id: String,
         from_index: usize,

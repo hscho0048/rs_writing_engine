@@ -77,6 +77,7 @@ fn add_page_is_undoable_and_redoable() {
 
     engine.redo();
     assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003", "page_004"]);
+    assert_eq!(engine.current_page_id(), "page_004");
 }
 
 #[test]
@@ -96,16 +97,40 @@ fn soft_delete_is_undoable_and_redoable() {
 }
 
 #[test]
-fn add_page_that_revives_a_deleted_id_records_nothing_new() {
+fn restore_page_is_undoable_and_redo_never_replays_a_stale_delete() {
     let mut engine = WritingEngine::from_document(three_page_document());
-    engine.soft_delete_page("page_003");
-    engine.undo(); // history: empty
-    assert!(!engine.can_undo());
-    engine.soft_delete_page("page_003");
-    // Reviving through add_page is the legacy `ensure` path — it must not push an
-    // AddPage whose undo would hard-remove a page that had content.
-    engine.add_page("page_003", 720.0, 960.0);
+    assert!(engine.soft_delete_page("page_003"));
+    assert!(engine.restore_page("page_003"), "user restore button");
     assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
-    engine.undo(); // undoes the soft delete, not an AddPage
-    assert_eq!(page_ids(&engine).len(), 3);
+
+    engine.undo(); // undoes the restore
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002"]);
+    engine.undo(); // undoes the delete
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    engine.redo(); // delete again
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002"]);
+    engine.redo(); // restore again
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    assert!(!engine.can_redo());
+    assert!(!engine.restore_page("page_003"), "restoring a visible page is a no-op and records nothing");
+    assert!(!engine.can_redo(), "a no-op restore must not clear redo either way");
+}
+
+#[test]
+fn add_page_reviving_a_deleted_id_records_a_restore() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+    assert!(engine.soft_delete_page("page_003"));
+    engine.add_page("page_003", 720.0, 960.0); // legacy ensure path revives it
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    assert_eq!(page_ids(&engine).len(), 3, "revive keeps the physical page — no duplicate");
+
+    engine.undo(); // undoes the revive
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002"]);
+    assert_eq!(page_ids(&engine).len(), 3, "still physically present (soft)");
+    engine.undo(); // undoes the delete
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    engine.redo();
+    engine.redo();
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    assert_eq!(engine.document().get_page("page_002").unwrap().strokes.len(), 1, "unrelated content untouched");
 }
