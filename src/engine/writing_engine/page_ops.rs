@@ -138,6 +138,70 @@ impl WritingEngine {
         RenderPacket::full_page(page_id.to_string(), &page.strokes, revision)
     }
 
+    /// Blank page right after `after_page_id` (visible order); `None` = first.
+    /// Unknown/deleted `after` appends. Refuses an id that already exists (the
+    /// host mints fresh ids; reviving is `add_page`'s job).
+    pub fn insert_page_after(
+        &mut self,
+        after_page_id: Option<&str>,
+        page_id: &str,
+        width: f32,
+        height: f32,
+    ) -> Option<RenderPacket> {
+        if self.current_document.pages.iter().any(|page| page.page_id == page_id) {
+            return None;
+        }
+        let target = match after_page_id {
+            None => 0,
+            Some(after) => match self.visible_index_of(after) {
+                Some(index) => index + 1,
+                None => usize::MAX, // past the end → move_page appends
+            },
+        };
+        self.current_document
+            .pages
+            .push(PageData::new(page_id.to_string(), width, height));
+        self.move_page(page_id, target);
+        self.current_page_id = page_id.to_string();
+        self.record_add_page(page_id);
+        Some(RenderPacket::full_page(page_id.to_string(), &[], self.bump_revision()))
+    }
+
+    /// Deep copy of a visible page placed right after it. Content, template,
+    /// pdf:// marker, size and rotation ride along (see `PageData::cloned_as`).
+    pub fn duplicate_page(&mut self, source_page_id: &str, new_page_id: &str) -> Option<RenderPacket> {
+        if self.current_document.pages.iter().any(|page| page.page_id == new_page_id) {
+            return None;
+        }
+        let source_index = self.visible_index_of(source_page_id)?;
+        let copy = self.current_document.get_page(source_page_id)?.cloned_as(new_page_id);
+        self.current_document.pages.push(copy);
+        self.move_page(new_page_id, source_index + 1);
+        self.record_add_page(new_page_id);
+        // set_current_page selects the copy and returns its full-page packet.
+        Some(self.set_current_page(new_page_id))
+    }
+
+    /// Soft delete several pages as ONE history entry (grid multi-select).
+    /// Returns how many were actually deleted; unknown/already-deleted ids skip.
+    pub fn soft_delete_pages(&mut self, page_ids: &[String]) -> usize {
+        let mut commands = Vec::new();
+        for page_id in page_ids {
+            if self.mark_page_deleted(page_id) {
+                commands.push(Command::DeletePage {
+                    page_id: page_id.clone(),
+                });
+            }
+        }
+        let count = commands.len();
+        match count {
+            0 => {}
+            1 => self.undo_redo_manager.record(commands.pop().expect("one command")),
+            _ => self.undo_redo_manager.record(Command::Batch { commands }),
+        }
+        count
+    }
+
     /// Soft delete (flag only, slot kept) — recorded, so it is undoable.
     pub fn soft_delete_page(&mut self, page_id: &str) -> bool {
         let deleted = self.mark_page_deleted(page_id);

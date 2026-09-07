@@ -134,3 +134,64 @@ fn add_page_reviving_a_deleted_id_records_a_restore() {
     assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
     assert_eq!(engine.document().get_page("page_002").unwrap().strokes.len(), 1, "unrelated content untouched");
 }
+
+#[test]
+fn insert_page_after_lands_right_after_and_undoes() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+
+    let packet = engine.insert_page_after(Some("page_001"), "page_004", 720.0, 960.0);
+    assert!(packet.is_some());
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_004", "page_002", "page_003"]);
+    assert_eq!(engine.current_page_id(), "page_004");
+
+    engine.undo();
+    assert_eq!(page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    engine.redo();
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_004", "page_002", "page_003"]);
+}
+
+#[test]
+fn insert_page_after_none_goes_first_and_unknown_goes_last() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+    assert!(engine.insert_page_after(None, "page_004", 720.0, 960.0).is_some());
+    assert_eq!(visible_page_ids(&engine)[0], "page_004");
+    assert!(engine.insert_page_after(Some("page_999"), "page_005", 720.0, 960.0).is_some());
+    assert_eq!(visible_page_ids(&engine).last().unwrap(), "page_005");
+    assert!(engine.insert_page_after(None, "page_005", 720.0, 960.0).is_none(), "duplicate id is refused");
+}
+
+#[test]
+fn duplicate_page_copies_content_and_pdf_marker_and_undoes() {
+    let mut document = three_page_document();
+    {
+        let page = document.get_page_mut("page_002").unwrap();
+        page.template_id = Some("pdf".to_string());
+        page.background = Some("pdf://src#page=2".to_string());
+    }
+    let mut engine = WritingEngine::from_document(document);
+
+    assert!(engine.duplicate_page("page_002", "page_004").is_some());
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_004", "page_003"]);
+    let copy = engine.document().get_page("page_004").unwrap();
+    assert_eq!(copy.strokes.len(), 1);
+    assert_eq!(copy.strokes[0].page_id, "page_004");
+    assert_eq!(copy.background.as_deref(), Some("pdf://src#page=2"));
+    assert_eq!(engine.current_page_id(), "page_004");
+
+    engine.undo();
+    assert_eq!(page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
+    engine.redo();
+    let copy = engine.document().get_page("page_004").unwrap();
+    assert_eq!(copy.strokes.len(), 1, "redo restores the duplicated content from the snapshot");
+    assert!(engine.duplicate_page("page_999", "page_005").is_none());
+}
+
+#[test]
+fn soft_delete_pages_is_one_undo_step() {
+    let mut engine = WritingEngine::from_document(three_page_document());
+    assert_eq!(engine.soft_delete_pages(&["page_001".to_string(), "page_003".to_string(), "page_999".to_string()]), 2);
+    assert_eq!(visible_page_ids(&engine), vec!["page_002"]);
+    engine.undo();
+    assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"], "one undo restores both");
+    assert_eq!(engine.soft_delete_pages(&[]), 0);
+}
