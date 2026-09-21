@@ -45,11 +45,17 @@ impl WritingEngine {
     /// Set (or clear) the typed text content of a text-anchor stroke and return a
     /// render packet that updates just that item. Empty/whitespace text clears it.
     /// The stroke stays undoable as a whole via its original AddStroke command.
+    /// Set a text anchor's content and, when given, its look: `font_size` is
+    /// the stroke's style width, `color` its style colour, `bold` its
+    /// `text_bold` flag. `None` leaves that attribute as it is.
     pub fn set_stroke_text(
         &mut self,
         page_id: &str,
         stroke_id: &str,
         text: Option<String>,
+        font_size: Option<f32>,
+        color: Option<String>,
+        bold: Option<bool>,
     ) -> RenderPacket {
         let cleaned = text.filter(|value| !value.trim().is_empty());
         let updated = {
@@ -64,6 +70,16 @@ impl WritingEngine {
                 return self.empty_current_page_packet();
             };
             stroke.text = cleaned;
+            if let Some(font_size) = font_size.filter(|size| size.is_finite()) {
+                stroke.style.width = font_size.clamp(8.0, 200.0);
+            }
+            if let Some(color) = color.filter(|value| !value.trim().is_empty()) {
+                stroke.style.color = color;
+            }
+            if let Some(bold) = bold {
+                stroke.text_bold = bold;
+            }
+            stroke.tessellation = Default::default();
             stroke.clone()
         };
         RenderPacket::from_stroke(&updated, false, self.bump_revision())

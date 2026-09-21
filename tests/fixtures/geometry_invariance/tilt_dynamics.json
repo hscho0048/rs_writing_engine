@@ -505,6 +505,7 @@
         ],
         "stroke_id": "fountain_pen__curve__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -1017,6 +1018,7 @@
         ],
         "stroke_id": "fountain_pen__fast_hook__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -1529,6 +1531,7 @@
         ],
         "stroke_id": "fountain_pen__slow_tremor__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -2041,6 +2044,7 @@
         ],
         "stroke_id": "fountain_pen__straight__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -2313,6 +2317,7 @@
         ],
         "stroke_id": "fountain_pen__end_pause__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -2573,6 +2578,7 @@
         ],
         "stroke_id": "fountain_pen__mid_pause__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -3085,6 +3091,7 @@
         ],
         "stroke_id": "pencil__curve__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -3597,6 +3604,7 @@
         ],
         "stroke_id": "pencil__fast_hook__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -4109,6 +4117,7 @@
         ],
         "stroke_id": "pencil__slow_tremor__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -4621,6 +4630,7 @@
         ],
         "stroke_id": "pencil__straight__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -4893,6 +4903,7 @@
         ],
         "stroke_id": "pencil__end_pause__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -5153,6 +5164,7 @@
         ],
         "stroke_id": "pencil__mid_pause__tilt_dynamics",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0

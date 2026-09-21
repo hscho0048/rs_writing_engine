@@ -167,9 +167,13 @@ pub struct RenderItem {
     ///
     /// No `skip_serializing_if`, for the same reason `points_start` has none: the
     /// packet travels over bincode, a non-self-describing format where an omitted
-    /// field desyncs the decoder. Last field, so the JS decoder reads it last.
+    /// field desyncs the decoder.
     #[serde(default)]
     pub text_rotation: f32,
+    /// Bold typed text (mirrors `Stroke::text_bold`). Last field, so the JS
+    /// decoder reads it last (one bincode bool byte).
+    #[serde(default)]
+    pub text_bold: bool,
 }
 
 impl RenderItem {
@@ -206,6 +210,7 @@ impl RenderItem {
             path_fill: false,
             grain_seed: None,
             text_rotation: image.rotation,
+            text_bold: false,
         }
     }
 
@@ -262,6 +267,7 @@ impl RenderItem {
             grain_seed: matches!(stroke.tool_type, ToolType::Pencil)
                 .then(|| stroke.stroke_id.clone()),
             text_rotation: stroke.text_rotation,
+            text_bold: stroke.text_bold,
         }
     }
 

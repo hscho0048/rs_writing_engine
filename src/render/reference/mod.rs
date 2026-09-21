@@ -426,6 +426,7 @@ mod tests {
             },
             grain_seed: (tool == ToolType::Pencil).then(|| "stroke_1".to_string()),
             text_rotation: 0.0,
+            text_bold: false,
             tool_type: tool,
             color: "#1D3F8F".to_string(),
             width: 4.0,

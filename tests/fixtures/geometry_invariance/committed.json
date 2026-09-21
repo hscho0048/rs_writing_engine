@@ -505,6 +505,7 @@
         ],
         "stroke_id": "ballpoint__curve",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -1019,6 +1020,7 @@
         ],
         "stroke_id": "ballpoint__curve__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -1291,6 +1293,7 @@
         ],
         "stroke_id": "ballpoint__end_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -1565,6 +1568,7 @@
         ],
         "stroke_id": "ballpoint__end_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -2077,6 +2081,7 @@
         ],
         "stroke_id": "ballpoint__fast_hook",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -2591,6 +2596,7 @@
         ],
         "stroke_id": "ballpoint__fast_hook__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -2851,6 +2857,7 @@
         ],
         "stroke_id": "ballpoint__mid_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -3113,6 +3120,7 @@
         ],
         "stroke_id": "ballpoint__mid_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -3625,6 +3633,7 @@
         ],
         "stroke_id": "ballpoint__slow_tremor",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -4139,6 +4148,7 @@
         ],
         "stroke_id": "ballpoint__slow_tremor__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -4651,6 +4661,7 @@
         ],
         "stroke_id": "ballpoint__straight",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -5165,6 +5176,7 @@
         ],
         "stroke_id": "ballpoint__straight__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "ballpoint",
         "width": 2.0
@@ -5677,6 +5689,7 @@
         ],
         "stroke_id": "fountain_pen__curve",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -6191,6 +6204,7 @@
         ],
         "stroke_id": "fountain_pen__curve__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -6463,6 +6477,7 @@
         ],
         "stroke_id": "fountain_pen__end_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -6737,6 +6752,7 @@
         ],
         "stroke_id": "fountain_pen__end_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -7249,6 +7265,7 @@
         ],
         "stroke_id": "fountain_pen__fast_hook",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -7763,6 +7780,7 @@
         ],
         "stroke_id": "fountain_pen__fast_hook__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -8023,6 +8041,7 @@
         ],
         "stroke_id": "fountain_pen__mid_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -8285,6 +8304,7 @@
         ],
         "stroke_id": "fountain_pen__mid_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -8797,6 +8817,7 @@
         ],
         "stroke_id": "fountain_pen__slow_tremor",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -9311,6 +9332,7 @@
         ],
         "stroke_id": "fountain_pen__slow_tremor__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -9823,6 +9845,7 @@
         ],
         "stroke_id": "fountain_pen__straight",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -10337,6 +10360,7 @@
         ],
         "stroke_id": "fountain_pen__straight__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "fountain_pen",
         "width": 5.0
@@ -10849,6 +10873,7 @@
         ],
         "stroke_id": "highlighter__curve",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -11363,6 +11388,7 @@
         ],
         "stroke_id": "highlighter__curve__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -11635,6 +11661,7 @@
         ],
         "stroke_id": "highlighter__end_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -11909,6 +11936,7 @@
         ],
         "stroke_id": "highlighter__end_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -12421,6 +12449,7 @@
         ],
         "stroke_id": "highlighter__fast_hook",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -12935,6 +12964,7 @@
         ],
         "stroke_id": "highlighter__fast_hook__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -13195,6 +13225,7 @@
         ],
         "stroke_id": "highlighter__mid_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -13457,6 +13488,7 @@
         ],
         "stroke_id": "highlighter__mid_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -13969,6 +14001,7 @@
         ],
         "stroke_id": "highlighter__slow_tremor",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -14483,6 +14516,7 @@
         ],
         "stroke_id": "highlighter__slow_tremor__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -14995,6 +15029,7 @@
         ],
         "stroke_id": "highlighter__straight",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -15509,6 +15544,7 @@
         ],
         "stroke_id": "highlighter__straight__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "highlighter",
         "width": 18.0
@@ -15795,6 +15831,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__0",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -16074,6 +16111,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__1",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -16353,6 +16391,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__2",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -16632,6 +16671,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__3",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -16911,6 +16951,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__4",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -17190,6 +17231,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__5",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -17469,6 +17511,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__6",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -17748,6 +17791,7 @@
         ],
         "stroke_id": "pen__crosshatch__over_ink__7",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -18260,6 +18304,7 @@
         ],
         "stroke_id": "pen__curve",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -18774,6 +18819,7 @@
         ],
         "stroke_id": "pen__curve__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -18830,6 +18876,7 @@
         ],
         "stroke_id": "pen__end_hold",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "shape",
         "width": 2.0
@@ -19102,6 +19149,7 @@
         ],
         "stroke_id": "pen__end_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -19376,6 +19424,7 @@
         ],
         "stroke_id": "pen__end_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -19888,6 +19937,7 @@
         ],
         "stroke_id": "pen__fast_hook",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -20402,6 +20452,7 @@
         ],
         "stroke_id": "pen__fast_hook__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -20662,6 +20713,7 @@
         ],
         "stroke_id": "pen__mid_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -20924,6 +20976,7 @@
         ],
         "stroke_id": "pen__mid_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -21446,6 +21499,7 @@
         ],
         "stroke_id": "pen__slow_tremor",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -21960,6 +22014,7 @@
         ],
         "stroke_id": "pen__slow_tremor__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -22472,6 +22527,7 @@
         ],
         "stroke_id": "pen__straight",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -22986,6 +23042,7 @@
         ],
         "stroke_id": "pen__straight__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pen",
         "width": 2.0
@@ -23498,6 +23555,7 @@
         ],
         "stroke_id": "pencil__curve",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -24012,6 +24070,7 @@
         ],
         "stroke_id": "pencil__curve__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -24284,6 +24343,7 @@
         ],
         "stroke_id": "pencil__end_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -24558,6 +24618,7 @@
         ],
         "stroke_id": "pencil__end_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -25070,6 +25131,7 @@
         ],
         "stroke_id": "pencil__fast_hook",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -25584,6 +25646,7 @@
         ],
         "stroke_id": "pencil__fast_hook__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -25844,6 +25907,7 @@
         ],
         "stroke_id": "pencil__mid_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -26106,6 +26170,7 @@
         ],
         "stroke_id": "pencil__mid_pause__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -26618,6 +26683,7 @@
         ],
         "stroke_id": "pencil__slow_tremor",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -27132,6 +27198,7 @@
         ],
         "stroke_id": "pencil__slow_tremor__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -27644,6 +27711,7 @@
         ],
         "stroke_id": "pencil__straight",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -28158,6 +28226,7 @@
         ],
         "stroke_id": "pencil__straight__over_ink",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "pencil",
         "width": 3.0
@@ -28214,6 +28283,7 @@
         ],
         "stroke_id": "shape__curve",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "shape",
         "width": 4.0
@@ -28270,6 +28340,7 @@
         ],
         "stroke_id": "shape__end_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "shape",
         "width": 4.0
@@ -28326,6 +28397,7 @@
         ],
         "stroke_id": "shape__fast_hook",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "shape",
         "width": 4.0
@@ -28382,6 +28454,7 @@
         ],
         "stroke_id": "shape__mid_pause",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "shape",
         "width": 4.0
@@ -28438,6 +28511,7 @@
         ],
         "stroke_id": "shape__slow_tremor",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "shape",
         "width": 4.0
@@ -28494,6 +28568,7 @@
         ],
         "stroke_id": "shape__straight",
         "text": null,
+        "text_bold": false,
         "text_rotation": 0.0,
         "tool_type": "shape",
         "width": 4.0

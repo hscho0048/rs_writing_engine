@@ -74,6 +74,11 @@ pub struct Stroke {
     /// keeps documents without a rotated text anchor byte-identical to before.
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub text_rotation: f32,
+    /// Bold typed text. Only `ToolType::Text` uses it; font size is
+    /// `style.width` and colour `style.color`. Skipped when false so existing
+    /// documents stay byte-identical.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_bold: bool,
     /// Cached tessellation (see `TessellationCache`). Derived data — never
     /// serialized, ignored in equality, and rebuilt lazily on render.
     #[serde(skip)]
@@ -105,6 +110,7 @@ impl Stroke {
             owner_id: None,
             text: None,
             text_rotation: 0.0,
+            text_bold: false,
             tessellation: TessellationCache::default(),
         }
     }

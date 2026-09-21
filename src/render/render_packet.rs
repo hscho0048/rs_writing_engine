@@ -402,6 +402,8 @@ mod tests {
                 grain_seed: None,
                 // Non-zero so the JS codec self-check proves it reads the field.
                 text_rotation: 90.0,
+                // True for the same reason: a false byte is indistinguishable from padding.
+                text_bold: true,
             }],
             dirty_regions: vec![DirtyRegion::new(Rect::new(1.0, 1.0, 1.0, 1.0))],
             deleted_stroke_ids: vec!["d1".to_string()],
