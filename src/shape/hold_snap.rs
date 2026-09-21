@@ -5,8 +5,8 @@ use crate::geometry::{Point, Rect};
 use crate::stroke::stroke_point::StrokePoint;
 
 use super::shape_fit::{
-    ellipse_outline_points, fit_ellipse, fit_shape, fit_triangle, rectangle_outline_points,
-    triangle_outline_points,
+    ellipse_outline_points, fit_ellipse, fit_polygon, fit_shape, polygon_outline_points,
+    rectangle_outline_points,
 };
 use super::shape_model::ShapeType;
 
@@ -68,7 +68,7 @@ pub fn snap_shape_points(points: &[StrokePoint], ts: u64) -> Option<Vec<StrokePo
     if bounds.width.hypot(bounds.height) < HOLD_SNAP_MIN_DIAGONAL {
         return None;
     }
-    let best = [fit_shape(points), fit_ellipse(points), fit_triangle(points)]
+    let best = [fit_shape(points), fit_ellipse(points), fit_polygon(points)]
         .into_iter()
         .flatten()
         .filter(|model| model.confidence >= HOLD_SNAP_CONFIDENCE)
@@ -77,7 +77,9 @@ pub fn snap_shape_points(points: &[StrokePoint], ts: u64) -> Option<Vec<StrokePo
         ShapeType::Line => vec![points[0].clone(), points[points.len() - 1].clone()],
         ShapeType::Rectangle => rectangle_outline_points(best.bounding_box, ts),
         ShapeType::Ellipse => ellipse_outline_points(best.bounding_box, ts),
-        ShapeType::Triangle => triangle_outline_points(points, ts)?,
+        ShapeType::Triangle | ShapeType::Hexagon | ShapeType::Star => {
+            polygon_outline_points(points, ts)?
+        }
     })
 }
 

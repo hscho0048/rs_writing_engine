@@ -191,15 +191,15 @@ pub fn ellipse_outline_points(bounds: Rect, timestamp: u64) -> Vec<StrokePoint> 
         .collect()
 }
 
-/// Corner-count tolerance for `triangle_corners`, as a fraction of the bbox
+/// Corner-count tolerance for `polygon_corners`, as a fraction of the bbox
 /// diagonal: a hand-drawn edge wobbles a few percent, a real corner departs
 /// the chord by far more.
 const CORNER_TOLERANCE_FRACTION: f32 = 0.08;
 
-/// The three corners of a closed loop that simplifies (Douglas–Peucker) to
-/// exactly three vertices, in stroke order. `None` for anything else — a
-/// rectangle keeps four, a circle keeps many, an open stroke is not a loop.
-pub fn triangle_corners(points: &[StrokePoint]) -> Option<[Point; 3]> {
+/// The corners of a closed loop after Douglas–Peucker simplification, in
+/// stroke order (at least three). `None` for an open stroke or a degenerate
+/// box. A circle keeps many corners; `fit_polygon` decides what counts.
+pub fn polygon_corners(points: &[StrokePoint]) -> Option<Vec<Point>> {
     if points.len() < MIN_POINTS_FOR_FIT + 1 {
         return None;
     }
@@ -210,39 +210,61 @@ pub fn triangle_corners(points: &[StrokePoint]) -> Option<[Point; 3]> {
         return None;
     }
     let tolerance = diagonal * CORNER_TOLERANCE_FRACTION;
-    // The loop's first point is not a corner in general, so split the loop at
-    // the point farthest from it (always a corner for a convex shape) and
-    // simplify the two halves; a mid-edge start is then dropped below as
-    // collinear with its cyclic neighbours.
+    // The stroke's first point is not a corner in general, and a chord that
+    // ends at a mid-edge start cuts off the corner beside it (a sharp star tip
+    // 12 units past the start sat ~7 units from that chord and vanished). So
+    // rotate the loop to start at a real corner — the point farthest from the
+    // first sample — and simplify from there, splitting again at the point
+    // farthest from that anchor.
     let first = &points[0];
-    let split = (1..points.len())
-        .max_by(|&a, &b| {
-            let da = (points[a].x - first.x).hypot(points[a].y - first.y);
-            let db = (points[b].x - first.x).hypot(points[b].y - first.y);
-            da.total_cmp(&db)
-        })?;
+    let anchor = farthest_from(points, first);
+    let looped: Vec<StrokePoint> = points[anchor..]
+        .iter()
+        .chain(points[..anchor].iter())
+        .cloned()
+        .collect();
+    let points = looped.as_slice();
+    let split = farthest_from(points, &points[0]);
     let mut vertices: Vec<usize> = vec![0];
     simplify_into(points, 0, split, tolerance, &mut vertices);
     vertices.push(split);
     simplify_into(points, split, points.len() - 1, tolerance, &mut vertices);
-    // Cyclic collinearity pass: the start point (and the closing duplicate) sit
-    // on an edge, not at a corner.
-    let mut corners: Vec<usize> = Vec::new();
-    for (position, &index) in vertices.iter().enumerate() {
-        let prev = vertices[(position + vertices.len() - 1) % vertices.len()];
-        let next = vertices[(position + 1) % vertices.len()];
-        if perpendicular_distance(&points[index], &points[prev], &points[next]) >= tolerance {
-            corners.push(index);
+    // Cyclic collinearity pass for hand wobble: removed one at a time,
+    // flattest first, re-testing against the surviving neighbours.
+    let mut corners = vertices;
+    loop {
+        if corners.len() < 3 {
+            return None;
         }
+        let flattest = (0..corners.len())
+            .map(|position| {
+                let prev = corners[(position + corners.len() - 1) % corners.len()];
+                let next = corners[(position + 1) % corners.len()];
+                (position, perpendicular_distance(&points[corners[position]], &points[prev], &points[next]))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        if flattest.1 >= tolerance {
+            break;
+        }
+        corners.remove(flattest.0);
     }
-    if corners.len() != 3 {
-        return None;
-    }
-    Some([
-        Point::new(points[corners[0]].x, points[corners[0]].y),
-        Point::new(points[corners[1]].x, points[corners[1]].y),
-        Point::new(points[corners[2]].x, points[corners[2]].y),
-    ])
+    Some(
+        corners
+            .iter()
+            .map(|&index| Point::new(points[index].x, points[index].y))
+            .collect(),
+    )
+}
+
+/// Index of the point farthest from `origin` (0 for a single point).
+fn farthest_from(points: &[StrokePoint], origin: &StrokePoint) -> usize {
+    (0..points.len())
+        .max_by(|&a, &b| {
+            let da = (points[a].x - origin.x).hypot(points[a].y - origin.y);
+            let db = (points[b].x - origin.x).hypot(points[b].y - origin.y);
+            da.total_cmp(&db)
+        })
+        .unwrap_or(0)
 }
 
 /// Douglas–Peucker on `points[start..=end]`, pushing the interior vertex
@@ -263,16 +285,48 @@ fn simplify_into(points: &[StrokePoint], start: usize, end: usize, tolerance: f3
     simplify_into(points, farthest, end, tolerance, out);
 }
 
-/// 1 - (average distance of each point from the nearest triangle edge,
-/// normalized by the diagonal), for a loop `triangle_corners` accepts.
-pub fn fit_triangle(points: &[StrokePoint]) -> Option<ShapeModel> {
-    let corners = triangle_corners(points)?;
+/// A pentagram's corners turn by 144°, a pentagon's by 72°: past this turn a
+/// five-corner loop is a star, not a pentagon (which does not snap).
+const STAR_MIN_TURN_COS: f32 = -0.342; // cos(110°)
+
+/// Which polygon a corner list is, by count: 3 → triangle, 6 → hexagon,
+/// 10 → star outline, 5 with every corner sharp → one-stroke pentagram.
+fn polygon_type(corners: &[Point]) -> Option<ShapeType> {
+    match corners.len() {
+        3 => Some(ShapeType::Triangle),
+        6 => Some(ShapeType::Hexagon),
+        10 => Some(ShapeType::Star),
+        5 => {
+            let sharp = (0..5).all(|index| {
+                let prev = corners[(index + 4) % 5];
+                let here = corners[index];
+                let next = corners[(index + 1) % 5];
+                let (ix, iy) = (here.x - prev.x, here.y - prev.y);
+                let (ox, oy) = (next.x - here.x, next.y - here.y);
+                let lengths = ix.hypot(iy) * ox.hypot(oy);
+                lengths > f32::EPSILON && (ix * ox + iy * oy) / lengths < STAR_MIN_TURN_COS
+            });
+            sharp.then_some(ShapeType::Star)
+        }
+        _ => None,
+    }
+}
+
+/// Triangle / hexagon / star: 1 - (average distance of each point from the
+/// nearest polygon edge, normalized by the diagonal), for a loop whose corner
+/// count `polygon_type` accepts.
+pub fn fit_polygon(points: &[StrokePoint]) -> Option<ShapeModel> {
+    let corners = polygon_corners(points)?;
+    let shape_type = polygon_type(&corners)?;
     let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
     let bounds = Rect::from_points(&as_points);
     let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
-    let edges = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| {
-        (StrokePoint::new(corners[a].x, corners[a].y, 0), StrokePoint::new(corners[b].x, corners[b].y, 0))
-    });
+    let edges: Vec<(StrokePoint, StrokePoint)> = (0..corners.len())
+        .map(|index| {
+            let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
+            (StrokePoint::new(a.x, a.y, 0), StrokePoint::new(b.x, b.y, 0))
+        })
+        .collect();
     let total: f32 = points
         .iter()
         .map(|point| {
@@ -283,7 +337,7 @@ pub fn fit_triangle(points: &[StrokePoint]) -> Option<ShapeModel> {
         })
         .sum();
     Some(ShapeModel {
-        shape_type: ShapeType::Triangle,
+        shape_type,
         bounding_box: bounds,
         confidence: (1.0 - total / points.len() as f32 / diagonal).clamp(0.0, 1.0),
     })
@@ -301,12 +355,15 @@ fn segment_distance(point: &StrokePoint, a: &StrokePoint, b: &StrokePoint) -> f3
     (point.x - (a.x + t * dx)).hypot(point.y - (a.y + t * dy))
 }
 
-/// The closed 4-point outline (corners + closing point) of a fitted triangle.
-pub fn triangle_outline_points(points: &[StrokePoint], timestamp: u64) -> Option<Vec<StrokePoint>> {
-    let corners = triangle_corners(points)?;
+/// The closed outline (corners + closing point) of a fitted polygon, in the
+/// drawn order — so a one-stroke pentagram keeps its crossing edges.
+pub fn polygon_outline_points(points: &[StrokePoint], timestamp: u64) -> Option<Vec<StrokePoint>> {
+    let corners = polygon_corners(points)?;
+    polygon_type(&corners)?;
     Some(
-        [corners[0], corners[1], corners[2], corners[0]]
-            .into_iter()
+        corners
+            .iter()
+            .chain(std::iter::once(&corners[0]))
             .map(|corner| StrokePoint::new(corner.x, corner.y, timestamp))
             .collect(),
     )
@@ -506,11 +563,11 @@ mod tests {
     fn a_wobbly_triangle_has_three_corners_from_any_start_point() {
         for start_offset in [0, 7, 33] {
             let points = wobbly_triangle(start_offset);
-            let corners = triangle_corners(&points).unwrap_or_else(|| panic!("offset {start_offset}: corners"));
+            let corners = polygon_corners(&points).unwrap_or_else(|| panic!("offset {start_offset}: corners"));
             let mut xs: Vec<f32> = corners.iter().map(|c| c.x).collect();
             xs.sort_by(f32::total_cmp);
             assert!((xs[0] - 0.0).abs() < 8.0 && (xs[1] - 60.0).abs() < 8.0 && (xs[2] - 200.0).abs() < 8.0, "offset {start_offset}: {corners:?}");
-            let model = fit_triangle(&points).expect("fits");
+            let model = fit_polygon(&points).expect("fits");
             assert!(model.confidence >= 0.9, "offset {start_offset}: confidence {}", model.confidence);
         }
     }
@@ -518,15 +575,87 @@ mod tests {
     #[test]
     fn rectangles_and_circles_are_not_triangles() {
         let square = points_at(&[(0.0, 0.0), (50.0, 1.0), (100.0, 0.0), (99.0, 50.0), (100.0, 100.0), (50.0, 99.0), (0.0, 100.0), (1.0, 50.0), (2.0, 2.0)]);
-        assert!(triangle_corners(&square).is_none());
+        assert_eq!(polygon_corners(&square).map(|c| c.len()), Some(4), "four corners, which no polygon fit accepts");
+        assert!(fit_polygon(&square).is_none());
         let circle: Vec<(f32, f32)> = (0..60)
             .map(|i| {
                 let angle = i as f32 / 59.0 * std::f32::consts::TAU;
                 (100.0 * angle.cos(), 100.0 * angle.sin())
             })
             .collect();
-        assert!(triangle_corners(&points_at(&circle)).is_none());
+        assert!(fit_polygon(&points_at(&circle)).is_none(), "a circle has far more corners than any polygon fit accepts");
         let open = points_at(&[(0.0, 0.0), (100.0, 0.0), (50.0, 80.0)]);
-        assert!(triangle_corners(&open).is_none(), "an open stroke is not a loop");
+        assert!(polygon_corners(&open).is_none(), "an open stroke is not a loop");
+    }
+
+    /// `count` corners on a circle of radius `radius` (odd corners scaled by
+    /// `inner` for a star outline), ~16 wobbly samples per edge, started
+    /// mid-edge, closed a few units short.
+    fn wobbly_polygon(count: usize, inner: f32, start_offset: usize) -> Vec<StrokePoint> {
+        let corners: Vec<(f32, f32)> = (0..count)
+            .map(|i| {
+                let angle = std::f32::consts::TAU * i as f32 / count as f32 - std::f32::consts::FRAC_PI_2;
+                let radius = if i % 2 == 1 { 100.0 * inner } else { 100.0 };
+                (200.0 + radius * angle.cos(), 200.0 + radius * angle.sin())
+            })
+            .collect();
+        let mut coords = Vec::new();
+        for edge in 0..count {
+            let (a, b) = (corners[edge], corners[(edge + 1) % count]);
+            for step in 0..16 {
+                let t = step as f32 / 16.0;
+                let wobble = ((edge * 16 + step) as f32 * 12.9898).sin() * 2.0;
+                coords.push((a.0 + (b.0 - a.0) * t + wobble, a.1 + (b.1 - a.1) * t - wobble));
+            }
+        }
+        coords.rotate_left(start_offset);
+        let first = coords[0];
+        coords.push((first.0 + 3.0, first.1 - 2.0));
+        points_at(&coords)
+    }
+
+    /// One-stroke pentagram: corners visited 0→2→4→1→3→0 on a circle.
+    fn wobbly_pentagram(start_offset: usize) -> Vec<StrokePoint> {
+        let tips: Vec<(f32, f32)> = (0..5)
+            .map(|i| {
+                let angle = std::f32::consts::TAU * i as f32 / 5.0 - std::f32::consts::FRAC_PI_2;
+                (200.0 + 100.0 * angle.cos(), 200.0 + 100.0 * angle.sin())
+            })
+            .collect();
+        let order = [0usize, 2, 4, 1, 3];
+        let mut coords = Vec::new();
+        for edge in 0..5 {
+            let (a, b) = (tips[order[edge]], tips[order[(edge + 1) % 5]]);
+            for step in 0..16 {
+                let t = step as f32 / 16.0;
+                let wobble = ((edge * 16 + step) as f32 * 12.9898).sin() * 2.0;
+                coords.push((a.0 + (b.0 - a.0) * t + wobble, a.1 + (b.1 - a.1) * t - wobble));
+            }
+        }
+        coords.rotate_left(start_offset);
+        let first = coords[0];
+        coords.push((first.0 + 3.0, first.1 - 2.0));
+        points_at(&coords)
+    }
+
+    #[test]
+    fn hexagons_and_stars_classify_by_corner_count() {
+        for start_offset in [0, 5, 40] {
+            let hexagon = wobbly_polygon(6, 1.0, start_offset);
+            let model = fit_polygon(&hexagon).unwrap_or_else(|| panic!("hexagon offset {start_offset}"));
+            assert_eq!(model.shape_type, ShapeType::Hexagon, "offset {start_offset}");
+            assert!(model.confidence >= 0.9, "hexagon offset {start_offset}: {}", model.confidence);
+
+            let outline_star = wobbly_polygon(10, 0.5, start_offset);
+            let model = fit_polygon(&outline_star).unwrap_or_else(|| panic!("star offset {start_offset}"));
+            assert_eq!(model.shape_type, ShapeType::Star, "offset {start_offset}");
+
+            let pentagram = wobbly_pentagram(start_offset);
+            let model = fit_polygon(&pentagram).unwrap_or_else(|| panic!("pentagram offset {start_offset}"));
+            assert_eq!(model.shape_type, ShapeType::Star, "pentagram offset {start_offset}");
+            assert_eq!(polygon_outline_points(&pentagram, 0).map(|p| p.len()), Some(6), "5 corners + close");
+        }
+        // A pentagon has five gentle corners: not a star, and nothing else either.
+        assert!(fit_polygon(&wobbly_polygon(5, 1.0, 3)).is_none());
     }
 }

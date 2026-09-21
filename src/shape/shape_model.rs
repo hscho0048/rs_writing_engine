@@ -9,9 +9,14 @@ pub enum ShapeType {
     Rectangle,
     /// Hold-to-snap only (`fit_ellipse`); the shape tool never produces it.
     Ellipse,
-    /// Hold-to-snap only (`fit_triangle`): a closed loop that simplifies to
+    /// Hold-to-snap only (`fit_polygon`): a closed loop that simplifies to
     /// exactly three corners.
     Triangle,
+    /// Hold-to-snap only (`fit_polygon`): six corners.
+    Hexagon,
+    /// Hold-to-snap only (`fit_polygon`): a one-stroke pentagram (five sharp
+    /// corners) or a ten-corner star outline.
+    Star,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
