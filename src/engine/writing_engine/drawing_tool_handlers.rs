@@ -6,9 +6,38 @@ use crate::selection::lasso_selection::LassoPath;
 use crate::selection::selection_engine::select_by_lasso;
 use crate::shape::shape_fit::{fit_shape, rectangle_outline_points};
 use crate::shape::shape_model::ShapeType;
+use crate::storage::page_data::PageData;
 use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::stroke::stroke_point::StrokePoint;
 use crate::tool::tool_type::ToolType;
+
+/// Image ids a finished lasso selects: every image whose bbox centre is inside
+/// the lasso, or — for a tap (lasso bbox diagonal < 6) that selected no ink —
+/// the topmost image under the tap point.
+fn select_images(page: &PageData, lasso: &LassoPath, no_ink_selected: bool) -> Vec<String> {
+    let bounds = lasso.bounding_box();
+    if bounds.width.hypot(bounds.height) < 6.0 {
+        if !no_ink_selected {
+            return Vec::new();
+        }
+        let tap = bounds.center();
+        return page
+            .images
+            .iter()
+            .rev()
+            .find(|image| image.bounds().contains_point(tap))
+            .map(|image| vec![image.image_id.clone()])
+            .unwrap_or_default();
+    }
+    if lasso.points.len() < 3 {
+        return Vec::new();
+    }
+    page.images
+        .iter()
+        .filter(|image| lasso.contains_point(image.bounds().center()))
+        .map(|image| image.image_id.clone())
+        .collect()
+}
 
 impl WritingEngine {
     pub(super) fn handle_shape_event(&mut self, event: InputEvent) -> RenderPacket {
@@ -159,7 +188,11 @@ impl WritingEngine {
                 let selected_stroke_ids = self
                     .current_document
                     .get_page(&event.page_id)
-                    .map(|page| select_by_lasso(page, &lasso).selected_stroke_ids)
+                    .map(|page| {
+                        let mut ids = select_by_lasso(page, &lasso).selected_stroke_ids;
+                        ids.extend(select_images(page, &lasso, ids.is_empty()));
+                        ids
+                    })
                     .unwrap_or_default();
 
                 if let Some(page) = self.current_document.get_page_mut(&event.page_id) {

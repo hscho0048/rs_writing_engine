@@ -13,6 +13,9 @@ pub enum RenderLayerKind {
     Text,
     Selection,
     Preview,
+    /// Page images (Workstream F). LAST on purpose: variant indices are the
+    /// bincode wire format decoded by render-packet-codec.js.
+    Image,
 }
 
 impl RenderLayerKind {

@@ -135,7 +135,7 @@ impl WritingEngine {
         self.current_page_id = page_id.to_string();
         self.revision = self.revision.saturating_add(1);
         let revision = self.revision;
-        RenderPacket::full_page(page_id.to_string(), &page.strokes, revision)
+        RenderPacket::full_page_of(page, revision)
     }
 
     /// Blank page right after `after_page_id` (visible order); `None` = first.
@@ -347,10 +347,9 @@ impl WritingEngine {
         let Some(page) = self.current_document.get_page(&self.current_page_id) else {
             return self.empty_current_page_packet();
         };
-        let page_id = self.current_page_id.clone();
         self.revision = self.revision.saturating_add(1);
         let revision = self.revision;
-        RenderPacket::full_page(page_id, &page.strokes, revision)
+        RenderPacket::full_page_of(page, revision)
     }
 
     /// Renders an arbitrary page WITHOUT changing the current page. Use this for
@@ -365,6 +364,6 @@ impl WritingEngine {
         };
         self.revision = self.revision.saturating_add(1);
         let revision = self.revision;
-        RenderPacket::full_page(page_id.to_string(), &page.strokes, revision)
+        RenderPacket::full_page_of(page, revision)
     }
 }

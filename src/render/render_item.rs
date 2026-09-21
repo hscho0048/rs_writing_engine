@@ -3,9 +3,10 @@ use std::cell::RefCell;
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::Rect;
+use crate::storage::page_data::ImageItem;
 use crate::stroke::stroke::Stroke;
 use crate::stroke::stroke_point::StrokePoint;
-use crate::stroke::stroke_style::BlendMode;
+use crate::stroke::stroke_style::{BlendMode, StrokeStyle};
 use crate::tool::tool_type::ToolType;
 
 use super::ink_path::{self, InkPath};
@@ -178,6 +179,34 @@ impl RenderItem {
 
     pub fn from_stroke_segment(stroke: &Stroke, start_index: usize, is_preview: bool) -> Self {
         Self::from_stroke_points(stroke, &stroke.points, Some(start_index), is_preview)
+    }
+
+    /// A page image on the `Image` layer. ponytail: no RenderItem schema change —
+    /// the asset id rides in `text` and the rotation in `text_rotation`, so the
+    /// bincode wire format and geometry snapshots stay byte-identical.
+    pub fn from_image(image: &ImageItem) -> Self {
+        let style = StrokeStyle::default();
+        Self {
+            stroke_id: image.image_id.clone(),
+            tool_type: ToolType::default(),
+            color: style.color,
+            width: style.width,
+            opacity: style.opacity,
+            blend_mode: style.blend_mode,
+            points_start: None,
+            render_points: Vec::new(),
+            bounding_box: image.bounds(),
+            is_preview: false,
+            layer: RenderLayerKind::Image,
+            audio_time_ms: None,
+            audio_session_id: None,
+            text: Some(image.asset_id.clone()),
+            path_d: None,
+            path_joins: None,
+            path_fill: false,
+            grain_seed: None,
+            text_rotation: image.rotation,
+        }
     }
 
     fn from_stroke_points(

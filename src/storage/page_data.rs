@@ -6,6 +6,27 @@ use crate::storage::spatial_index::SpatialIndex;
 use crate::stroke::stroke::{next_stroke_id, Stroke};
 use crate::tool::tool_type::ToolType;
 
+/// A placed raster image (Workstream F). Page coordinates; the pixels live in
+/// the host's asset store under `asset_id`. Always drawn below all ink.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImageItem {
+    pub image_id: String,
+    pub asset_id: String,
+    pub mime: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub rotation: f32,
+}
+
+impl ImageItem {
+    pub fn bounds(&self) -> Rect {
+        Rect::new(self.x, self.y, self.width, self.height)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageData {
     pub page_id: String,
@@ -28,6 +49,10 @@ pub struct PageData {
     pub annotations: Vec<AnnotationData>,
     pub selected_stroke_ids: Vec<String>,
     pub is_deleted: bool,
+    /// Placed images, in insertion (z) order. Skipped when empty so documents
+    /// without images serialize byte-identically to before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageItem>,
     /// Per-page spatial grid over stroke bounding boxes (#7/#8). Derived data:
     /// never serialized, ignored in equality, rebuilt lazily after edits.
     #[serde(skip)]
@@ -49,8 +74,27 @@ impl PageData {
             annotations: Vec::new(),
             selected_stroke_ids: Vec::new(),
             is_deleted: false,
+            images: Vec::new(),
             spatial_index: SpatialIndex::default(),
         }
+    }
+
+    /// Removes the images with these ids; returns them with their original
+    /// indices (ascending) so undo can restore z-order.
+    pub fn remove_images_by_ids(&mut self, image_ids: &[String]) -> (Vec<ImageItem>, Vec<usize>) {
+        let mut removed = Vec::new();
+        let mut indices = Vec::new();
+        let mut index = 0;
+        self.images.retain(|image| {
+            let keep = !image_ids.contains(&image.image_id);
+            if !keep {
+                removed.push(image.clone());
+                indices.push(index);
+            }
+            index += 1;
+            keep
+        });
+        (removed, indices)
     }
 
     pub fn add_stroke(&mut self, stroke: Stroke) {
@@ -123,6 +167,11 @@ impl PageData {
             stroke.page_id = page_id.clone();
             stroke.stroke_id = next_stroke_id();
         }
+        for image in &mut copy.images {
+            // ponytail: reuses the stroke sequence, so the new id is
+            // document-unique and keeps the `image_` prefix.
+            image.image_id = format!("image_{}", next_stroke_id());
+        }
         for annotation in &mut copy.annotations {
             annotation.page_id = page_id.clone();
         }
@@ -159,6 +208,14 @@ impl PageData {
                 rect.height,
                 rect.width,
             );
+        }
+        for image in &mut self.images {
+            let (x, y, width, height) = (image.x, image.y, image.width, image.height);
+            image.x = old_height - (y + height);
+            image.y = x;
+            image.width = height;
+            image.height = width;
+            image.rotation = (image.rotation + 90.0).rem_euclid(360.0);
         }
         std::mem::swap(&mut self.width, &mut self.height);
         self.rotation = (self.rotation + 90.0).rem_euclid(360.0);

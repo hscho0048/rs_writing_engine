@@ -1,8 +1,9 @@
 ﻿use super::WritingEngine;
-use crate::geometry::{clamp_dimension, clamp_ratio, Point, Rect};
+use crate::geometry::{clamp_coordinate, clamp_dimension, clamp_ratio, Point, Rect};
 use crate::history::command::Command;
 use crate::render::render_packet::RenderPacket;
 use crate::selection::selection_transform::{scale_stroke, translate_stroke};
+use crate::storage::page_data::ImageItem;
 use crate::stroke::stroke::{next_stroke_id, Stroke};
 use crate::stroke::stroke_style::StrokeStyle;
 use crate::tool::tool_type::ToolType;
@@ -92,9 +93,15 @@ impl WritingEngine {
             return self.selection_packet_for_page(page_id);
         }
 
-        self.update_selected_strokes(page_id, timestamp, |stroke| {
-            translate_stroke(stroke, dx, dy);
-        })
+        self.update_selected_strokes(
+            page_id,
+            timestamp,
+            |stroke| translate_stroke(stroke, dx, dy),
+            |image| {
+                image.x = clamp_coordinate(image.x + dx);
+                image.y = clamp_coordinate(image.y + dy);
+            },
+        )
     }
 
     pub fn scale_selection(
@@ -121,9 +128,17 @@ impl WritingEngine {
         }
 
         let origin = Point::new(origin_x, origin_y);
-        self.update_selected_strokes(page_id, timestamp, |stroke| {
-            scale_stroke(stroke, origin, scale_x, scale_y);
-        })
+        self.update_selected_strokes(
+            page_id,
+            timestamp,
+            |stroke| scale_stroke(stroke, origin, scale_x, scale_y),
+            |image| {
+                image.x = clamp_coordinate(origin.x + (image.x - origin.x) * scale_x);
+                image.y = clamp_coordinate(origin.y + (image.y - origin.y) * scale_y);
+                image.width = clamp_coordinate(image.width * scale_x);
+                image.height = clamp_coordinate(image.height * scale_y);
+            },
+        )
     }
 
     pub fn set_selection_color(
@@ -137,9 +152,12 @@ impl WritingEngine {
             return self.selection_packet_for_page(page_id);
         }
 
-        self.update_selected_strokes(page_id, timestamp, |stroke| {
-            stroke.style.color = color.clone();
-        })
+        self.update_selected_strokes(
+            page_id,
+            timestamp,
+            |stroke| stroke.style.color = color.clone(),
+            |_| {},
+        )
     }
 
     pub fn clear_selection(&mut self, page_id: &str) -> RenderPacket {
@@ -194,7 +212,9 @@ impl WritingEngine {
             }
         }
 
-        if deleted.is_empty() {
+        let (deleted_images, image_indices) = page.remove_images_by_ids(&selected_stroke_ids);
+
+        if deleted.is_empty() && deleted_images.is_empty() {
             page.selected_stroke_ids.clear();
             return RenderPacket::selection(
                 page_id.to_string(),
@@ -204,20 +224,37 @@ impl WritingEngine {
             );
         }
 
-        let deleted_ids: Vec<String> = deleted
+        let mut deleted_ids: Vec<String> = deleted
             .iter()
             .map(|stroke| stroke.stroke_id.clone())
             .collect();
-        let dirty_rects: Vec<Rect> = deleted.iter().map(|stroke| stroke.bounding_box).collect();
+        let mut dirty_rects: Vec<Rect> = deleted.iter().map(|stroke| stroke.bounding_box).collect();
         page.remove_strokes_by_ids(&deleted_ids);
         page.selected_stroke_ids.clear();
+        deleted_ids.extend(deleted_images.iter().map(|image| image.image_id.clone()));
+        dirty_rects.extend(deleted_images.iter().map(|image| image.bounds()));
 
-        let command = Command::DeleteStroke {
-            page_id: page_id.to_string(),
-            strokes: deleted,
-            indices,
+        let mut commands = Vec::new();
+        if !deleted.is_empty() {
+            commands.push(Command::DeleteStroke {
+                page_id: page_id.to_string(),
+                strokes: deleted,
+                indices,
+            });
+        }
+        if !deleted_images.is_empty() {
+            commands.push(Command::DeleteImages {
+                page_id: page_id.to_string(),
+                images: deleted_images,
+                indices: image_indices,
+            });
+        }
+        let command = if commands.len() == 1 {
+            commands.remove(0)
+        } else {
+            Command::Batch { commands }
         };
-        self.undo_redo_manager.record(command.clone());
+        self.undo_redo_manager.record(command);
 
         RenderPacket::deletion(
             page_id.to_string(),
@@ -225,6 +262,57 @@ impl WritingEngine {
             dirty_rects,
             self.bump_revision(),
         )
+    }
+
+    /// Copy + delete of the selected STROKES. ponytail: there is no image
+    /// clipboard, so selected images were not copied and must not be deleted.
+    pub fn cut_selection(&mut self, page_id: &str, timestamp: u64) -> (Vec<Stroke>, RenderPacket) {
+        let cut = self.copy_selection(page_id);
+        if let Some(page) = self.current_document.get_page_mut(page_id) {
+            let images = &page.images;
+            page.selected_stroke_ids
+                .retain(|id| !images.iter().any(|image| &image.image_id == id));
+        }
+        (cut, self.delete_selection(page_id, timestamp))
+    }
+
+    /// Places an image on top of the page's other images (still below all ink)
+    /// and selects it, as one undo entry.
+    /// The placement arrives over IPC as host floats, so it is clamped like a
+    /// stroke's; a non-positive size or an id already on the page is rejected
+    /// (empty packet, no history).
+    pub fn add_image(&mut self, page_id: &str, mut image: ImageItem) -> RenderPacket {
+        image.x = clamp_coordinate(image.x);
+        image.y = clamp_coordinate(image.y);
+        image.width = clamp_dimension(image.width, 0.0);
+        image.height = clamp_dimension(image.height, 0.0);
+        image.rotation = if image.rotation.is_finite() {
+            ((image.rotation / 90.0).round() * 90.0).rem_euclid(360.0)
+        } else {
+            0.0
+        };
+        let Some(page) = self.current_document.get_page_mut(page_id) else {
+            return self.empty_packet(page_id.to_string());
+        };
+        if image.width <= 0.0
+            || image.height <= 0.0
+            || page.images.iter().any(|existing| existing.image_id == image.image_id)
+        {
+            return self.empty_packet(page_id.to_string());
+        }
+        page.images.push(image.clone());
+        page.selected_stroke_ids = vec![image.image_id.clone()];
+        let mut packet = RenderPacket::from_images(
+            page_id.to_string(),
+            std::slice::from_ref(&image),
+            self.bump_revision(),
+        );
+        packet.selected_stroke_ids = vec![image.image_id.clone()];
+        self.undo_redo_manager.record(Command::AddImage {
+            page_id: page_id.to_string(),
+            image,
+        });
+        packet
     }
 
     pub fn paste_strokes(

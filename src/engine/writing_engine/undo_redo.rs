@@ -1,7 +1,9 @@
 ﻿use super::WritingEngine;
 use crate::geometry::Rect;
 use crate::history::command::Command;
+use crate::render::dirty_region::DirtyRegion;
 use crate::render::render_packet::RenderPacket;
+use crate::storage::page_data::ImageItem;
 use crate::stroke::stroke::Stroke;
 
 impl WritingEngine {
@@ -81,8 +83,70 @@ impl WritingEngine {
                 self.mark_page_deleted(page_id);
                 RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
             }
+            Command::AddImage { page_id, image } => {
+                self.remove_images(page_id, std::slice::from_ref(image))
+            }
+            Command::DeleteImages {
+                page_id,
+                images,
+                indices,
+            } => {
+                if let Some(page) = self.current_document.get_page_mut(page_id) {
+                    let mut restorable: Vec<(usize, &ImageItem)> = indices
+                        .iter()
+                        .copied()
+                        .chain(std::iter::repeat(usize::MAX))
+                        .zip(images)
+                        .collect();
+                    restorable.sort_by_key(|(index, _)| *index);
+                    for (index, image) in restorable {
+                        let index = index.min(page.images.len());
+                        page.images.insert(index, image.clone());
+                    }
+                }
+                RenderPacket::from_images(page_id.clone(), images, self.bump_revision())
+            }
+            Command::UpdateImage {
+                page_id, before, ..
+            } => self.set_image(page_id, before),
             _ => self.empty_current_page_packet(),
         }
+    }
+
+    fn remove_images(&mut self, page_id: &str, images: &[ImageItem]) -> RenderPacket {
+        let ids: Vec<String> = images.iter().map(|image| image.image_id.clone()).collect();
+        if let Some(page) = self.current_document.get_page_mut(page_id) {
+            page.remove_images_by_ids(&ids);
+            page.selected_stroke_ids.retain(|id| !ids.contains(id));
+        }
+        let rects = images.iter().map(ImageItem::bounds).collect();
+        RenderPacket::deletion(page_id.to_string(), ids, rects, self.bump_revision())
+    }
+
+    fn set_image(&mut self, page_id: &str, image: &ImageItem) -> RenderPacket {
+        let mut dirty_rects = Vec::new();
+        let mut selected_stroke_ids = Vec::new();
+        if let Some(page) = self.current_document.get_page_mut(page_id) {
+            if let Some(slot) = page
+                .images
+                .iter_mut()
+                .find(|slot| slot.image_id == image.image_id)
+            {
+                dirty_rects.push(slot.bounds());
+                *slot = image.clone();
+            }
+            selected_stroke_ids = page.selected_stroke_ids.clone();
+        }
+        let mut packet = RenderPacket::from_images(
+            page_id.to_string(),
+            std::slice::from_ref(image),
+            self.bump_revision(),
+        );
+        packet
+            .dirty_regions
+            .extend(dirty_rects.into_iter().map(DirtyRegion::new));
+        packet.selected_stroke_ids = selected_stroke_ids;
+        packet
     }
 
     fn restore_deleted_strokes(
@@ -252,6 +316,20 @@ impl WritingEngine {
                 self.mark_page_restored(page_id);
                 RenderPacket::empty(page_id.clone(), self.bump_revision())
             }
+            Command::AddImage { page_id, image } => {
+                if let Some(page) = self.current_document.get_page_mut(page_id) {
+                    page.images.push(image.clone());
+                }
+                RenderPacket::from_images(
+                    page_id.clone(),
+                    std::slice::from_ref(image),
+                    self.bump_revision(),
+                )
+            }
+            Command::DeleteImages {
+                page_id, images, ..
+            } => self.remove_images(page_id, images),
+            Command::UpdateImage { page_id, after, .. } => self.set_image(page_id, after),
             _ => self.empty_current_page_packet(),
         }
     }

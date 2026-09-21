@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::Rect;
+use crate::storage::page_data::{ImageItem, PageData};
 use crate::stroke::stroke::Stroke;
 
 use super::dirty_region::DirtyRegion;
@@ -123,6 +124,29 @@ impl RenderPacket {
             revision,
             discarded_stroke_ids: Vec::new(),
         }
+    }
+
+    /// Full-page packet for a whole page: image items first (images sit below
+    /// all ink), then the strokes. Use this, not `full_page`, wherever the
+    /// packet stands for the page itself.
+    pub fn full_page_of(page: &PageData, revision: u64) -> Self {
+        let mut packet = Self::full_page(page.page_id.clone(), &page.strokes, revision);
+        packet
+            .render_items
+            .splice(0..0, page.images.iter().map(RenderItem::from_image));
+        packet
+    }
+
+    /// Incremental packet carrying image items (add, redo, undo of a delete,
+    /// transforms).
+    pub fn from_images(page_id: impl Into<String>, images: &[ImageItem], revision: u64) -> Self {
+        let mut packet = Self::empty(page_id, revision);
+        packet.render_items = images.iter().map(RenderItem::from_image).collect();
+        packet.dirty_regions = images
+            .iter()
+            .map(|image| DirtyRegion::new(image.bounds()))
+            .collect();
+        packet
     }
 
     pub fn deletion(

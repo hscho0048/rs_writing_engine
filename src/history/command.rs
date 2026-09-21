@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::storage::page_data::PageData;
+use crate::storage::page_data::{ImageItem, PageData};
 use crate::stroke::stroke::Stroke;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,5 +94,22 @@ pub enum Command {
         page_id: String,
         from_index: usize,
         to_index: usize,
+    },
+    AddImage {
+        page_id: String,
+        image: ImageItem,
+    },
+    DeleteImages {
+        page_id: String,
+        images: Vec<ImageItem>,
+        /// Original index of each image in `images`, so undo can restore z-order.
+        indices: Vec<usize>,
+    },
+    /// An image moved/scaled by a selection transform (the image twin of
+    /// `UpdateStroke`, batched with it so one gesture is one undo entry).
+    UpdateImage {
+        page_id: String,
+        before: ImageItem,
+        after: ImageItem,
     },
 }
