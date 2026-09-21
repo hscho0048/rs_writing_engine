@@ -128,6 +128,9 @@ pub fn export_document_to_pdf(
     Ok(builder.finish(catalog_id, Some(info_id)))
 }
 
+/// Content-stream comment that separates the background/template from the ink.
+pub const INK_MARKER: &str = "% inkdesk:ink\n";
+
 fn build_page_content(
     page: &PageData,
     options: &PdfExportOptions,
@@ -141,6 +144,10 @@ fn build_page_content(
             append_template(&mut content, page, template);
         }
     }
+    // The host splits the page content here to slot page images between the
+    // background/template and the ink (pdf_overlay.rs); a `%` comment is inert
+    // to every PDF reader.
+    content.push_str(INK_MARKER);
 
     for stroke in &page.strokes {
         append_stroke(&mut content, page, stroke, options);
@@ -261,6 +268,12 @@ fn append_stroke(
     options: &PdfExportOptions,
 ) {
     if stroke.points.is_empty() {
+        return;
+    }
+    // Typed text is a one-point anchor stroke: stroked, it printed as a dot the
+    // size of the font. The host rasterizes text (system fonts, CJK included)
+    // into a per-page overlay instead; see pdf_overlay.rs.
+    if matches!(stroke.tool_type, ToolType::Text) {
         return;
     }
 
