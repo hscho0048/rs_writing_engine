@@ -19,7 +19,7 @@ pub use engine::workspace_engine::{
     PageRenderResult, PageViewRequest, WorkspaceDocumentInfo, WorkspaceEngine, WorkspaceError,
     WorkspaceSearchResult,
 };
-pub use engine::writing_engine::WritingEngine;
+pub use engine::writing_engine::{TextConversion, WritingEngine};
 pub use input::input_event::{EraserMode, InputEvent, InputEventType, PointerType, StylusButton};
 pub use pdf::pdf_export_model::PdfExportOptions;
 pub use pdf::pdf_importer::{import_pdf_document, PdfImportError, PdfImportOptions};

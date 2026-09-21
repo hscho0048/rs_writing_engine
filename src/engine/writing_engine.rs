@@ -20,6 +20,8 @@ mod stroke_mutations;
 mod tool_selection;
 mod undo_redo;
 
+pub use stroke_mutations::TextConversion;
+
 /// The tool and style a stroke started with, held for that stroke's lifetime.
 ///
 /// The engine dispatches each pointer event to a tool handler, but the state a
