@@ -160,6 +160,23 @@ impl WritingEngine {
         )
     }
 
+    /// Select exactly `ids` (strokes and/or images on the page; unknown ids are
+    /// dropped). The host uses it for a direct tap/hold on an item, where no
+    /// lasso is drawn. Not an undo entry — selection never is.
+    pub fn select_items(&mut self, page_id: &str, ids: &[String]) -> RenderPacket {
+        if let Some(page) = self.current_document.get_page_mut(page_id) {
+            page.selected_stroke_ids = ids
+                .iter()
+                .filter(|id| {
+                    page.strokes.iter().any(|stroke| &stroke.stroke_id == *id)
+                        || page.images.iter().any(|image| &image.image_id == *id)
+                })
+                .cloned()
+                .collect();
+        }
+        self.selection_packet_for_page(page_id)
+    }
+
     pub fn clear_selection(&mut self, page_id: &str) -> RenderPacket {
         if let Some(page) = self.current_document.get_page_mut(page_id) {
             page.selected_stroke_ids.clear();

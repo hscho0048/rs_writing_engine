@@ -372,3 +372,21 @@ fn image_layer_bincode_index_is_pinned_at_8() {
     let bytes = bincode::serialize(&RenderLayerKind::Image).unwrap();
     assert_eq!(bytes, 8u32.to_le_bytes());
 }
+
+#[test]
+fn select_items_selects_an_image_by_id_and_drops_unknown_ids() {
+    let mut engine = engine();
+    engine.add_image(PAGE, image("image_1", 10.0, 20.0, 100.0, 50.0));
+    let packet = engine.select_items(PAGE, &["image_1".to_string(), "ghost".to_string()]);
+    assert_eq!(packet.selected_stroke_ids, vec!["image_1".to_string()]);
+    // Selection is a host-driven state change, so the next translate moves the image.
+    let moved = engine.translate_selection(PAGE, 5.0, -5.0, 1);
+    let item = moved
+        .render_items
+        .iter()
+        .find(|item| item.stroke_id == "image_1")
+        .expect("moved image is re-emitted");
+    assert_eq!((item.bounding_box.x, item.bounding_box.y), (15.0, 15.0));
+    let cleared = engine.select_items(PAGE, &[]);
+    assert!(cleared.selected_stroke_ids.is_empty());
+}
