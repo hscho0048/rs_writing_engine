@@ -346,3 +346,36 @@ fn disabling_hold_snap_while_a_snap_is_shown_resends_full_ink() {
     ));
     assert_eq!(committed(&up).tool_type, ToolType::Pen);
 }
+
+fn triangle() -> Vec<Sample> {
+    // Three edges of ~20 samples each, started mid-edge, closed 4 units short.
+    let corners = [(200.0f32, 200.0f32), (400.0, 220.0), (260.0, 380.0)];
+    let mut samples = Vec::new();
+    for edge in 0..3 {
+        let (a, b) = (corners[edge], corners[(edge + 1) % 3]);
+        for step in 0..20 {
+            let t = step as f32 / 20.0;
+            let wobble = if (edge * 20 + step) % 2 == 0 { 0.8 } else { -0.8 };
+            samples.push((a.0 + (b.0 - a.0) * t + wobble, a.1 + (b.1 - a.1) * t - wobble));
+        }
+    }
+    samples.rotate_left(9);
+    let first = samples[0];
+    samples.push((first.0 + 3.0, first.1 - 2.0));
+    samples
+        .into_iter()
+        .enumerate()
+        .map(|(i, (x, y))| (x, y, i as u64 * 4, false))
+        .collect()
+}
+
+#[test]
+fn a_triangle_then_a_hold_commits_a_three_corner_shape() {
+    let mut engine = engine_with(ToolType::Pen);
+    let packets = draw_stroke(&mut engine, &hold(triangle(), 450));
+    let item = committed(packets.last().unwrap());
+    assert_eq!(item.tool_type, ToolType::Shape);
+    let stroke = &engine.document().get_page("page_001").unwrap().strokes[0];
+    assert_eq!(stroke.points.len(), 4, "three corners plus the closing point");
+    assert_eq!((stroke.points[0].x, stroke.points[0].y), (stroke.points[3].x, stroke.points[3].y));
+}

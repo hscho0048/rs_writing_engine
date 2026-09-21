@@ -4,7 +4,10 @@
 use crate::geometry::{Point, Rect};
 use crate::stroke::stroke_point::StrokePoint;
 
-use super::shape_fit::{ellipse_outline_points, fit_ellipse, fit_shape, rectangle_outline_points};
+use super::shape_fit::{
+    ellipse_outline_points, fit_ellipse, fit_shape, fit_triangle, rectangle_outline_points,
+    triangle_outline_points,
+};
 use super::shape_model::ShapeType;
 
 /// Same value as the shape tool's gate, held separately so the two can diverge.
@@ -65,7 +68,7 @@ pub fn snap_shape_points(points: &[StrokePoint], ts: u64) -> Option<Vec<StrokePo
     if bounds.width.hypot(bounds.height) < HOLD_SNAP_MIN_DIAGONAL {
         return None;
     }
-    let best = [fit_shape(points), fit_ellipse(points)]
+    let best = [fit_shape(points), fit_ellipse(points), fit_triangle(points)]
         .into_iter()
         .flatten()
         .filter(|model| model.confidence >= HOLD_SNAP_CONFIDENCE)
@@ -74,6 +77,7 @@ pub fn snap_shape_points(points: &[StrokePoint], ts: u64) -> Option<Vec<StrokePo
         ShapeType::Line => vec![points[0].clone(), points[points.len() - 1].clone()],
         ShapeType::Rectangle => rectangle_outline_points(best.bounding_box, ts),
         ShapeType::Ellipse => ellipse_outline_points(best.bounding_box, ts),
+        ShapeType::Triangle => triangle_outline_points(points, ts)?,
     })
 }
 

@@ -191,6 +191,127 @@ pub fn ellipse_outline_points(bounds: Rect, timestamp: u64) -> Vec<StrokePoint> 
         .collect()
 }
 
+/// Corner-count tolerance for `triangle_corners`, as a fraction of the bbox
+/// diagonal: a hand-drawn edge wobbles a few percent, a real corner departs
+/// the chord by far more.
+const CORNER_TOLERANCE_FRACTION: f32 = 0.08;
+
+/// The three corners of a closed loop that simplifies (Douglas–Peucker) to
+/// exactly three vertices, in stroke order. `None` for anything else — a
+/// rectangle keeps four, a circle keeps many, an open stroke is not a loop.
+pub fn triangle_corners(points: &[StrokePoint]) -> Option<[Point; 3]> {
+    if points.len() < MIN_POINTS_FOR_FIT + 1 {
+        return None;
+    }
+    let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
+    let bounds = Rect::from_points(&as_points);
+    let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
+    if diagonal < f32::EPSILON || !is_closed(points, diagonal) {
+        return None;
+    }
+    let tolerance = diagonal * CORNER_TOLERANCE_FRACTION;
+    // The loop's first point is not a corner in general, so split the loop at
+    // the point farthest from it (always a corner for a convex shape) and
+    // simplify the two halves; a mid-edge start is then dropped below as
+    // collinear with its cyclic neighbours.
+    let first = &points[0];
+    let split = (1..points.len())
+        .max_by(|&a, &b| {
+            let da = (points[a].x - first.x).hypot(points[a].y - first.y);
+            let db = (points[b].x - first.x).hypot(points[b].y - first.y);
+            da.total_cmp(&db)
+        })?;
+    let mut vertices: Vec<usize> = vec![0];
+    simplify_into(points, 0, split, tolerance, &mut vertices);
+    vertices.push(split);
+    simplify_into(points, split, points.len() - 1, tolerance, &mut vertices);
+    // Cyclic collinearity pass: the start point (and the closing duplicate) sit
+    // on an edge, not at a corner.
+    let mut corners: Vec<usize> = Vec::new();
+    for (position, &index) in vertices.iter().enumerate() {
+        let prev = vertices[(position + vertices.len() - 1) % vertices.len()];
+        let next = vertices[(position + 1) % vertices.len()];
+        if perpendicular_distance(&points[index], &points[prev], &points[next]) >= tolerance {
+            corners.push(index);
+        }
+    }
+    if corners.len() != 3 {
+        return None;
+    }
+    Some([
+        Point::new(points[corners[0]].x, points[corners[0]].y),
+        Point::new(points[corners[1]].x, points[corners[1]].y),
+        Point::new(points[corners[2]].x, points[corners[2]].y),
+    ])
+}
+
+/// Douglas–Peucker on `points[start..=end]`, pushing the interior vertex
+/// indices it keeps (in order) onto `out`; the endpoints are the caller's.
+fn simplify_into(points: &[StrokePoint], start: usize, end: usize, tolerance: f32, out: &mut Vec<usize>) {
+    if end <= start + 1 {
+        return;
+    }
+    let (farthest, distance) = (start + 1..end)
+        .map(|index| (index, perpendicular_distance(&points[index], &points[start], &points[end])))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((start, 0.0));
+    if distance < tolerance {
+        return;
+    }
+    simplify_into(points, start, farthest, tolerance, out);
+    out.push(farthest);
+    simplify_into(points, farthest, end, tolerance, out);
+}
+
+/// 1 - (average distance of each point from the nearest triangle edge,
+/// normalized by the diagonal), for a loop `triangle_corners` accepts.
+pub fn fit_triangle(points: &[StrokePoint]) -> Option<ShapeModel> {
+    let corners = triangle_corners(points)?;
+    let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
+    let bounds = Rect::from_points(&as_points);
+    let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
+    let edges = [(0, 1), (1, 2), (2, 0)].map(|(a, b)| {
+        (StrokePoint::new(corners[a].x, corners[a].y, 0), StrokePoint::new(corners[b].x, corners[b].y, 0))
+    });
+    let total: f32 = points
+        .iter()
+        .map(|point| {
+            edges
+                .iter()
+                .map(|(a, b)| segment_distance(point, a, b))
+                .fold(f32::MAX, f32::min)
+        })
+        .sum();
+    Some(ShapeModel {
+        shape_type: ShapeType::Triangle,
+        bounding_box: bounds,
+        confidence: (1.0 - total / points.len() as f32 / diagonal).clamp(0.0, 1.0),
+    })
+}
+
+/// Distance from `point` to the segment a–b (not the infinite line).
+fn segment_distance(point: &StrokePoint, a: &StrokePoint, b: &StrokePoint) -> f32 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length_sq = dx * dx + dy * dy;
+    let t = if length_sq < f32::EPSILON {
+        0.0
+    } else {
+        (((point.x - a.x) * dx + (point.y - a.y) * dy) / length_sq).clamp(0.0, 1.0)
+    };
+    (point.x - (a.x + t * dx)).hypot(point.y - (a.y + t * dy))
+}
+
+/// The closed 4-point outline (corners + closing point) of a fitted triangle.
+pub fn triangle_outline_points(points: &[StrokePoint], timestamp: u64) -> Option<Vec<StrokePoint>> {
+    let corners = triangle_corners(points)?;
+    Some(
+        [corners[0], corners[1], corners[2], corners[0]]
+            .into_iter()
+            .map(|corner| StrokePoint::new(corner.x, corner.y, timestamp))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,5 +480,53 @@ mod tests {
         // A real rectangle keeps its score: the area ratio is ~1.
         let square = points_at(&[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0), (100.0, 50.0), (100.0, 100.0), (50.0, 100.0), (0.0, 100.0), (0.0, 50.0), (0.0, 0.0)]);
         assert!(fit_shape(&square).expect("classifies").confidence >= 0.95);
+    }
+
+    /// A hand-drawn triangle: ~20 samples per edge with a 3-unit wobble, started
+    /// mid-edge (so the loop's first point is not a corner) and closed a few
+    /// units short of the start.
+    fn wobbly_triangle(start_offset: usize) -> Vec<StrokePoint> {
+        let corners = [(0.0f32, 0.0f32), (200.0, 20.0), (60.0, 160.0)];
+        let mut coords = Vec::new();
+        for edge in 0..3 {
+            let (a, b) = (corners[edge], corners[(edge + 1) % 3]);
+            for step in 0..20 {
+                let t = step as f32 / 20.0;
+                let wobble = ((edge * 20 + step) as f32 * 12.9898).sin() * 3.0;
+                coords.push((a.0 + (b.0 - a.0) * t + wobble, a.1 + (b.1 - a.1) * t - wobble));
+            }
+        }
+        coords.rotate_left(start_offset);
+        let first = coords[0];
+        coords.push((first.0 + 4.0, first.1 - 3.0));
+        points_at(&coords)
+    }
+
+    #[test]
+    fn a_wobbly_triangle_has_three_corners_from_any_start_point() {
+        for start_offset in [0, 7, 33] {
+            let points = wobbly_triangle(start_offset);
+            let corners = triangle_corners(&points).unwrap_or_else(|| panic!("offset {start_offset}: corners"));
+            let mut xs: Vec<f32> = corners.iter().map(|c| c.x).collect();
+            xs.sort_by(f32::total_cmp);
+            assert!((xs[0] - 0.0).abs() < 8.0 && (xs[1] - 60.0).abs() < 8.0 && (xs[2] - 200.0).abs() < 8.0, "offset {start_offset}: {corners:?}");
+            let model = fit_triangle(&points).expect("fits");
+            assert!(model.confidence >= 0.9, "offset {start_offset}: confidence {}", model.confidence);
+        }
+    }
+
+    #[test]
+    fn rectangles_and_circles_are_not_triangles() {
+        let square = points_at(&[(0.0, 0.0), (50.0, 1.0), (100.0, 0.0), (99.0, 50.0), (100.0, 100.0), (50.0, 99.0), (0.0, 100.0), (1.0, 50.0), (2.0, 2.0)]);
+        assert!(triangle_corners(&square).is_none());
+        let circle: Vec<(f32, f32)> = (0..60)
+            .map(|i| {
+                let angle = i as f32 / 59.0 * std::f32::consts::TAU;
+                (100.0 * angle.cos(), 100.0 * angle.sin())
+            })
+            .collect();
+        assert!(triangle_corners(&points_at(&circle)).is_none());
+        let open = points_at(&[(0.0, 0.0), (100.0, 0.0), (50.0, 80.0)]);
+        assert!(triangle_corners(&open).is_none(), "an open stroke is not a loop");
     }
 }
