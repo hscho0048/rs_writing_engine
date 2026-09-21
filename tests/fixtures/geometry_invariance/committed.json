@@ -18781,6 +18781,62 @@
     ]
   },
   {
+    "case": "pen__end_hold",
+    "items": [
+      {
+        "audio_session_id": null,
+        "audio_time_ms": null,
+        "blend_mode": "normal",
+        "bounding_box": {
+          "height": 3.200000047683716,
+          "width": 303.20001220703125,
+          "x": 98.4000015258789,
+          "y": 198.39999389648438
+        },
+        "color": "#000000",
+        "grain_seed": null,
+        "is_preview": false,
+        "layer": "shape",
+        "opacity": 1.0,
+        "path_d": null,
+        "path_fill": false,
+        "path_joins": null,
+        "points_start": null,
+        "render_points": [
+          {
+            "altitude": 0.0,
+            "azimuth": 0.0,
+            "pressure": 0.30000001192092896,
+            "speed": 0.0,
+            "tilt_x": 25.0,
+            "tilt_y": 8.0,
+            "twist": 0.0,
+            "width": 2.0,
+            "x": 100.0,
+            "y": 200.0
+          },
+          {
+            "altitude": 0.0,
+            "azimuth": 0.0,
+            "pressure": 0.29999998211860657,
+            "speed": 0.0,
+            "tilt_x": 25.0,
+            "tilt_y": 8.0,
+            "twist": 0.0,
+            "width": 2.0,
+            "x": 400.0,
+            "y": 200.0
+          }
+        ],
+        "stroke_id": "pen__end_hold",
+        "text": null,
+        "text_rotation": 0.0,
+        "tool_type": "shape",
+        "width": 2.0
+      }
+    ]
+  },
+  {
     "case": "pen__end_pause",
     "items": [
       {

@@ -3,6 +3,7 @@ use crate::history::undo_redo_manager::UndoRedoManager;
 use crate::input::input_event::EraserMode;
 use crate::input::pointer_state::PointerState;
 use crate::search::search_index::SearchIndex;
+use crate::shape::hold_snap::HoldSnap;
 use crate::storage::document_data::DocumentData;
 use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::stroke::stroke_style::StrokeStyle;
@@ -68,4 +69,8 @@ pub struct WritingEngine {
     /// Scribble-to-erase toggle (default on). See `eraser::scribble` and
     /// `handle_writing_event`'s PointerUp branch.
     scribble_erase_enabled: bool,
+    /// Hold-at-stroke-end snap-to-shape delay (default 400; 0 disables), and
+    /// the per-stroke tracker reset at pen-down. See `shape::hold_snap`.
+    hold_snap_ms: u64,
+    hold_snap: HoldSnap,
 }

@@ -64,6 +64,8 @@ impl WritingEngine {
             revision: 0,
             is_gesture_mode: false,
             scribble_erase_enabled: true,
+            hold_snap_ms: 400,
+            hold_snap: Default::default(),
         }
     }
 

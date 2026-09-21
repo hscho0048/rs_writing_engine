@@ -20,6 +20,7 @@
 //!   change what gets deleted without a reviewed snapshot diff.
 //! - C (stroke-end pause / snap-to-shape): `end_pause` and `mid_pause` hold
 //!   the pointer still for ~300 ms at the end and in the middle of a stroke.
+//!   `pen__end_hold` holds for ~450 ms at the end, so it snaps to a line.
 
 use std::path::PathBuf;
 
@@ -85,8 +86,17 @@ fn sequence(name: &str) -> Vec<(f32, f32, f32, u64)> {
 /// spacing, same x/y within 0.5 px): the C-guard input for "hold still at
 /// stroke end" (snap-to-shape).
 fn end_pause_sequence() -> Vec<(f32, f32, f32, u64)> {
+    end_still_sequence(75) // 75 * 4ms = 300ms
+}
+
+/// `end_pause_sequence` with a ~450 ms hold: past the 400 ms hold-to-snap
+/// delay, so the pen stroke commits as a snapped line shape.
+fn end_hold_sequence() -> Vec<(f32, f32, f32, u64)> {
+    end_still_sequence(113) // 113 * 4ms = 452ms
+}
+
+fn end_still_sequence(pause_n: usize) -> Vec<(f32, f32, f32, u64)> {
     let move_n = 20usize;
-    let pause_n = 75usize; // 75 * 4ms = 300ms
     let mut points = Vec::with_capacity(move_n + pause_n);
     for i in 0..move_n {
         let t = i as f32 / (move_n - 1) as f32;
@@ -377,6 +387,12 @@ fn snapshot() -> String {
             "deleted_stroke_ids": deleted_stroke_ids,
             "discarded_stroke_ids": discarded_stroke_ids,
         }));
+    }
+    {
+        let case = "pen__end_hold".to_string();
+        let items = committed_items(ToolType::Pen, &end_hold_sequence(), &case);
+        assert_eq!(items[0]["tool_type"], "shape", "{case}: must snap");
+        cases.push(serde_json::json!({ "case": case, "items": items }));
     }
     {
         let case = "pen__crosshatch__over_ink".to_string();

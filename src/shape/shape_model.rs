@@ -7,6 +7,8 @@ use crate::geometry::Rect;
 pub enum ShapeType {
     Line,
     Rectangle,
+    /// Hold-to-snap only (`fit_ellipse`); the shape tool never produces it.
+    Ellipse,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

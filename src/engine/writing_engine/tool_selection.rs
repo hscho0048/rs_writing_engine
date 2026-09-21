@@ -75,6 +75,12 @@ impl WritingEngine {
         self.scribble_erase_enabled = enabled;
     }
 
+    /// Hold-at-stroke-end snap-to-shape delay in ms (default 400; 0 disables).
+    /// A host preference, pushed once on change — see `shape::hold_snap`.
+    pub fn set_hold_snap_ms(&mut self, milliseconds: u64) {
+        self.hold_snap_ms = milliseconds;
+    }
+
     pub fn translate_selection(
         &mut self,
         page_id: &str,

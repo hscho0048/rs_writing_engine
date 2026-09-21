@@ -9,9 +9,11 @@ use crate::pdf::pdf_writer::{export_document_to_pdf, PdfExportError};
 use crate::render::render_packet::RenderPacket;
 use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::{SearchIndex, SearchQuery, SearchResult};
+use crate::shape::hold_snap::HoldSnap;
 use crate::storage::{deserializer, serializer};
 use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::stroke::stroke_point::StrokePoint;
+use crate::stroke::stroke_style::StrokeStyle;
 use crate::tool::tool_type::ToolType;
 use crate::transform::coordinate_mapper::screen_to_page;
 
@@ -263,6 +265,54 @@ impl WritingEngine {
         export_document_to_pdf(&self.current_document, &options, &self.search_index.entries)
     }
 
+    /// Hold-to-snap applies to pen tools only (never the highlighter).
+    fn hold_snap_active(&self) -> bool {
+        self.hold_snap_ms > 0
+            && self.current_tool.is_writing_tool()
+            && !matches!(self.current_tool, ToolType::Highlighter)
+    }
+
+    /// The pen's style, flattened for a snapped shape.
+    fn snap_style(&self) -> StrokeStyle {
+        StrokeStyle {
+            pressure_enabled: false,
+            tilt_enabled: false,
+            ..self.current_style.clone()
+        }
+    }
+
+    /// Hold-to-snap for a PointerMove whose point is already in the builder.
+    /// `None` = not involved; the ordinary delta preview runs. Otherwise the
+    /// packet to return: the snapped shape or a full raw preview (cancel) when
+    /// the host's view must change, or empty while the snap stays shown (or the
+    /// change lands on a suppressed sample, and is re-sent on the next one).
+    fn hold_snap_move(&mut self, event: &InputEvent, at: Point) -> Option<RenderPacket> {
+        if !self.hold_snap_active() {
+            return None;
+        }
+        let style = self.snap_style();
+        let builder = self.active_stroke_builder.as_mut()?;
+        self.hold_snap
+            .track(at, event.timestamp, self.hold_snap_ms, builder.points());
+        let snapped = self.hold_snap.snapped.is_some();
+        if snapped == self.hold_snap.shown {
+            return snapped.then(|| self.empty_event_packet(event));
+        }
+        if event.suppress_preview {
+            return Some(self.empty_event_packet(event));
+        }
+        self.hold_snap.shown = snapped;
+        let stroke = match &self.hold_snap.snapped {
+            Some(points) => builder.build_as(ToolType::Shape, style, points.clone()),
+            None => {
+                let preview = builder.build_preview();
+                builder.mark_preview_emitted();
+                preview
+            }
+        };
+        Some(RenderPacket::from_stroke(&stroke, true, self.bump_revision()))
+    }
+
     fn handle_writing_event(&mut self, event: InputEvent) -> RenderPacket {
         if !Self::accepts_drawing_pointer(&event) {
             return self.empty_event_packet(&event);
@@ -284,6 +334,7 @@ impl WritingEngine {
                 let preview = builder.build_preview();
                 builder.mark_preview_emitted();
                 self.active_stroke_builder = Some(builder);
+                self.hold_snap = HoldSnap::new(page_point, event.timestamp);
                 RenderPacket::from_stroke(&preview, true, self.bump_revision())
             }
             InputEventType::PointerMove => {
@@ -291,6 +342,13 @@ impl WritingEngine {
                     return self.empty_event_packet(&event);
                 };
                 builder.add_point(stroke_point);
+                if let Some(packet) = self.hold_snap_move(&event, page_point) {
+                    return packet;
+                }
+                let builder = self
+                    .active_stroke_builder
+                    .as_mut()
+                    .expect("checked above");
                 if event.suppress_preview {
                     // The shell won't render this frame: record the point but
                     // leave the preview bookkeeping untouched so nothing the
@@ -315,6 +373,21 @@ impl WritingEngine {
                     return self.empty_event_packet(&event);
                 };
                 builder.add_point(stroke_point);
+
+                // Hold check first, so a hold with no intermediate events still
+                // snaps at lift; a snapped stroke commits as a shape.
+                if self.hold_snap_active() {
+                    self.hold_snap.track(
+                        page_point,
+                        event.timestamp,
+                        self.hold_snap_ms,
+                        builder.points(),
+                    );
+                    if let Some(points) = self.hold_snap.snapped.take() {
+                        let stroke = builder.finish_as(ToolType::Shape, self.snap_style(), points);
+                        return self.commit_stroke(stroke, event.timestamp);
+                    }
+                }
 
                 if self.scribble_erase_enabled
                     && !matches!(self.current_tool, ToolType::Highlighter)

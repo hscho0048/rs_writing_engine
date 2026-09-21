@@ -226,6 +226,34 @@ impl StrokeBuilder {
         Some(self.apply_audio_metadata(stroke))
     }
 
+    /// Hold-to-snap preview: this stroke's id and audio metadata with an
+    /// explicit tool, style and point list, without consuming the builder.
+    pub fn build_as(
+        &self,
+        tool_type: ToolType,
+        style: StrokeStyle,
+        points: Vec<StrokePoint>,
+    ) -> Stroke {
+        self.apply_audio_metadata(Stroke::new(
+            self.stroke_id.clone(),
+            self.page_id.clone(),
+            tool_type,
+            style,
+            points,
+            self.created_at,
+        ))
+    }
+
+    /// The committing (consuming) variant of `build_as`.
+    pub fn finish_as(
+        self,
+        tool_type: ToolType,
+        style: StrokeStyle,
+        points: Vec<StrokePoint>,
+    ) -> Stroke {
+        self.build_as(tool_type, style, points)
+    }
+
     fn line_points(&self) -> Option<Vec<StrokePoint>> {
         let first = self.points.first()?.clone();
         let last = self.points.last().cloned().unwrap_or_else(|| first.clone());

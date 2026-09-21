@@ -72,10 +72,7 @@ fn line_fit_confidence(points: &[StrokePoint], diagonal: f32) -> f32 {
 /// end) — an open zig-zag that merely touches all four edges should not read
 /// as a rectangle.
 fn rectangle_fit_confidence(points: &[StrokePoint], bounds: Rect, diagonal: f32) -> f32 {
-    let first = &points[0];
-    let last = &points[points.len() - 1];
-    let closure_gap = ((last.x - first.x).powi(2) + (last.y - first.y).powi(2)).sqrt();
-    if closure_gap > diagonal * CLOSURE_TOLERANCE_FRACTION {
+    if !is_closed(points, diagonal) {
         return 0.0;
     }
     let total_edge_distance: f32 = points
@@ -84,6 +81,15 @@ fn rectangle_fit_confidence(points: &[StrokePoint], bounds: Rect, diagonal: f32)
         .sum();
     let average_edge_distance = total_edge_distance / points.len() as f32;
     (1.0 - average_edge_distance / diagonal).clamp(0.0, 1.0)
+}
+
+/// The closure gate shared by the rectangle and ellipse fits: the stroke ends
+/// within `CLOSURE_TOLERANCE_FRACTION` of the bbox diagonal from its start.
+fn is_closed(points: &[StrokePoint], diagonal: f32) -> bool {
+    let first = &points[0];
+    let last = &points[points.len() - 1];
+    let closure_gap = ((last.x - first.x).powi(2) + (last.y - first.y).powi(2)).sqrt();
+    closure_gap <= diagonal * CLOSURE_TOLERANCE_FRACTION
 }
 
 fn distance_to_nearest_edge(x: f32, y: f32, bounds: Rect) -> f32 {
@@ -110,6 +116,58 @@ pub fn rectangle_outline_points(bounds: Rect, timestamp: u64) -> Vec<StrokePoint
     .into_iter()
     .map(|(x, y)| StrokePoint::new(x, y, timestamp))
     .collect()
+}
+
+/// Hold-to-snap only (the shape tool never calls this): an axis-aligned
+/// ellipse inscribed in the bounding box. Same closure gate as the rectangle.
+/// Confidence is 1 - mean(|r_norm - 1|), where r_norm is each point's radius
+/// normalized by the ellipse's semi-axes. ponytail: axis-aligned only; add
+/// rotation when users ask.
+pub fn fit_ellipse(points: &[StrokePoint]) -> Option<ShapeModel> {
+    if points.len() < MIN_POINTS_FOR_FIT {
+        return None;
+    }
+    let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
+    let bounds = Rect::from_points(&as_points);
+    if bounds.width < f32::EPSILON || bounds.height < f32::EPSILON {
+        return None;
+    }
+    let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
+    if !is_closed(points, diagonal) {
+        return None;
+    }
+    let center = bounds.center();
+    let (rx, ry) = (bounds.width / 2.0, bounds.height / 2.0);
+    let total_error: f32 = points
+        .iter()
+        .map(|p| {
+            let r = (((p.x - center.x) / rx).powi(2) + ((p.y - center.y) / ry).powi(2)).sqrt();
+            (r - 1.0).abs()
+        })
+        .sum();
+    Some(ShapeModel {
+        shape_type: ShapeType::Ellipse,
+        bounding_box: bounds,
+        confidence: (1.0 - total_error / points.len() as f32).clamp(0.0, 1.0),
+    })
+}
+
+/// 64 samples of the ellipse inscribed in `bounds`; the last repeats the first
+/// (closed). One shared timestamp, like `rectangle_outline_points`.
+pub fn ellipse_outline_points(bounds: Rect, timestamp: u64) -> Vec<StrokePoint> {
+    const SAMPLES: usize = 64;
+    let center = bounds.center();
+    let (rx, ry) = (bounds.width / 2.0, bounds.height / 2.0);
+    (0..SAMPLES)
+        .map(|i| {
+            let angle = std::f32::consts::TAU * (i % (SAMPLES - 1)) as f32 / (SAMPLES - 1) as f32;
+            StrokePoint::new(
+                center.x + rx * angle.cos(),
+                center.y + ry * angle.sin(),
+                timestamp,
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -188,6 +246,59 @@ mod tests {
         ];
         let model = fit_shape(&points_at(&coords)).expect("classifies");
         assert_ne!(model.shape_type, ShapeType::Rectangle);
+    }
+
+    fn ellipse_coords(cx: f32, cy: f32, rx: f32, ry: f32, sweep: f32) -> Vec<(f32, f32)> {
+        (0..=48)
+            .map(|i| {
+                let a = sweep * i as f32 / 48.0;
+                (cx + rx * a.cos(), cy + ry * a.sin())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fit_ellipse_accepts_a_circle() {
+        let coords = ellipse_coords(50.0, 50.0, 40.0, 40.0, std::f32::consts::TAU);
+        let model = fit_ellipse(&points_at(&coords)).expect("closed circle fits");
+        assert_eq!(model.shape_type, ShapeType::Ellipse);
+        assert!(model.confidence >= 0.82, "confidence was {}", model.confidence);
+    }
+
+    #[test]
+    fn fit_ellipse_accepts_a_two_to_one_ellipse() {
+        let coords = ellipse_coords(100.0, 50.0, 80.0, 40.0, std::f32::consts::TAU);
+        let model = fit_ellipse(&points_at(&coords)).expect("closed ellipse fits");
+        assert!(model.confidence >= 0.82, "confidence was {}", model.confidence);
+        assert!((model.bounding_box.width - 160.0).abs() < 1.0);
+        assert!((model.bounding_box.height - 80.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn fit_ellipse_rejects_an_open_arc() {
+        let coords = ellipse_coords(50.0, 50.0, 40.0, 40.0, std::f32::consts::PI);
+        assert!(fit_ellipse(&points_at(&coords)).is_none());
+    }
+
+    #[test]
+    fn a_circle_scores_higher_as_an_ellipse_than_as_a_rectangle_or_line() {
+        let points = points_at(&ellipse_coords(50.0, 50.0, 40.0, 40.0, std::f32::consts::TAU));
+        let ellipse = fit_ellipse(&points).expect("fits").confidence;
+        let other = fit_shape(&points).expect("classifies").confidence;
+        assert!(ellipse > other, "ellipse {ellipse} vs line/rectangle {other}");
+    }
+
+    #[test]
+    fn ellipse_outline_points_is_closed_and_inscribed() {
+        let bounds = Rect::new(10.0, 20.0, 100.0, 40.0);
+        let points = ellipse_outline_points(bounds, 7);
+        assert_eq!(points.len(), 64);
+        assert_eq!((points[0].x, points[0].y), (points[63].x, points[63].y));
+        for p in &points {
+            assert!(p.x >= bounds.x - 1e-3 && p.x <= bounds.right() + 1e-3);
+            assert!(p.y >= bounds.y - 1e-3 && p.y <= bounds.bottom() + 1e-3);
+            assert_eq!(p.timestamp, 7);
+        }
     }
 
     #[test]
