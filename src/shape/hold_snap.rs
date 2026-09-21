@@ -77,7 +77,7 @@ pub fn snap_shape_points(points: &[StrokePoint], ts: u64) -> Option<Vec<StrokePo
         ShapeType::Line => vec![points[0].clone(), points[points.len() - 1].clone()],
         ShapeType::Rectangle => rectangle_outline_points(best.bounding_box, ts),
         ShapeType::Ellipse => ellipse_outline_points(best.bounding_box, ts),
-        ShapeType::Triangle | ShapeType::Hexagon | ShapeType::Star => {
+        ShapeType::Triangle | ShapeType::Pentagon | ShapeType::Hexagon | ShapeType::Star => {
             polygon_outline_points(points, ts)?
         }
     })

@@ -290,7 +290,8 @@ fn simplify_into(points: &[StrokePoint], start: usize, end: usize, tolerance: f3
 const STAR_MIN_TURN_COS: f32 = -0.342; // cos(110°)
 
 /// Which polygon a corner list is, by count: 3 → triangle, 6 → hexagon,
-/// 10 → star outline, 5 with every corner sharp → one-stroke pentagram.
+/// 10 → star outline, 5 → one-stroke pentagram when every corner is sharp,
+/// otherwise a pentagon.
 fn polygon_type(corners: &[Point]) -> Option<ShapeType> {
     match corners.len() {
         3 => Some(ShapeType::Triangle),
@@ -306,7 +307,7 @@ fn polygon_type(corners: &[Point]) -> Option<ShapeType> {
                 let lengths = ix.hypot(iy) * ox.hypot(oy);
                 lengths > f32::EPSILON && (ix * ox + iy * oy) / lengths < STAR_MIN_TURN_COS
             });
-            sharp.then_some(ShapeType::Star)
+            Some(if sharp { ShapeType::Star } else { ShapeType::Pentagon })
         }
         _ => None,
     }
@@ -655,7 +656,9 @@ mod tests {
             assert_eq!(model.shape_type, ShapeType::Star, "pentagram offset {start_offset}");
             assert_eq!(polygon_outline_points(&pentagram, 0).map(|p| p.len()), Some(6), "5 corners + close");
         }
-        // A pentagon has five gentle corners: not a star, and nothing else either.
-        assert!(fit_polygon(&wobbly_polygon(5, 1.0, 3)).is_none());
+        // Five gentle corners are a pentagon, not a star.
+        let pentagon = fit_polygon(&wobbly_polygon(5, 1.0, 3)).expect("pentagon fits");
+        assert_eq!(pentagon.shape_type, ShapeType::Pentagon);
+        assert!(pentagon.confidence >= 0.9, "pentagon confidence {}", pentagon.confidence);
     }
 }

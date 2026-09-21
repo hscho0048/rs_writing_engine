@@ -12,6 +12,8 @@ pub enum ShapeType {
     /// Hold-to-snap only (`fit_polygon`): a closed loop that simplifies to
     /// exactly three corners.
     Triangle,
+    /// Hold-to-snap only (`fit_polygon`): five gentle corners.
+    Pentagon,
     /// Hold-to-snap only (`fit_polygon`): six corners.
     Hexagon,
     /// Hold-to-snap only (`fit_polygon`): a one-stroke pentagram (five sharp
