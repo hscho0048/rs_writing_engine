@@ -104,7 +104,7 @@ impl StrokeBuilder {
             self.stroke_id.clone(),
             self.point_bounds
                 .unwrap_or_default()
-                .inflate(self.style.width * 0.8),
+                .inflate(self.style.bounds_pad(&self.tool_type)),
         )
     }
 
@@ -164,7 +164,7 @@ impl StrokeBuilder {
             self.created_at,
         );
         if let Some(bounds) = self.point_bounds {
-            stroke.bounding_box = bounds.inflate(self.style.width * 0.8);
+            stroke.bounding_box = bounds.inflate(self.style.bounds_pad(&self.tool_type));
         }
         Some(self.apply_audio_metadata(stroke))
     }

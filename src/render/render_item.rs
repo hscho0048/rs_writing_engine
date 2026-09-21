@@ -206,7 +206,7 @@ impl RenderItem {
             tool_type: stroke.tool_type.clone(),
             color: stroke.style.color.clone(),
             width: stroke.style.width,
-            opacity: stroke.style.opacity,
+            opacity: stroke.effective_opacity(),
             // Pencil is always multiplied. It used to be the host that knew
             // that (render-core.js special-cased the tool name); the engine says
             // it now, so a style pushed without the flag cannot render graphite
@@ -237,15 +237,19 @@ impl RenderItem {
     }
 
     fn tessellate(stroke: &Stroke, points: &[StrokePoint]) -> Vec<RenderPoint> {
+        let last = points.len().saturating_sub(1);
         points
             .iter()
-            .map(|point| RenderPoint {
+            .enumerate()
+            .map(|(index, point)| RenderPoint {
                 x: point.x,
                 y: point.y,
                 pressure: point.pressure,
-                width: stroke
-                    .style
-                    .effective_width_for_point(&stroke.tool_type, point),
+                width: stroke.style.effective_width_for_point(
+                    &stroke.tool_type,
+                    point,
+                    neighbour_direction(points, index, last),
+                ),
                 speed: point.speed,
                 tilt_x: point.tilt_x,
                 tilt_y: point.tilt_y,
@@ -255,6 +259,15 @@ impl RenderItem {
             })
             .collect()
     }
+}
+
+/// Heading from the previous to the next point (clamped to the list ends), or
+/// `None` when they coincide: a lone point or a still pen has no direction.
+fn neighbour_direction(points: &[StrokePoint], index: usize, last: usize) -> Option<f32> {
+    let prev = &points[index.saturating_sub(1)];
+    let next = &points[(index + 1).min(last)];
+    let (dx, dy) = (next.x - prev.x, next.y - prev.y);
+    (dx != 0.0 || dy != 0.0).then(|| dy.atan2(dx))
 }
 
 #[cfg(test)]

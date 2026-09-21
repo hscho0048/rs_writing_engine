@@ -24,7 +24,7 @@
 
 use std::path::PathBuf;
 
-use writing_engine::{InputEvent, InputEventType, PointerType, RenderPacket, ToolType, WritingEngine};
+use writing_engine::{InputEvent, InputEventType, PointerType, RenderPacket, StrokeStyle, ToolType, WritingEngine};
 
 const TOOLS: [(&str, ToolType); 6] = [
     ("pen", ToolType::Pen),
@@ -170,9 +170,12 @@ fn draw_stroke(engine: &mut WritingEngine, points: &[(f32, f32, f32, u64)]) -> R
 /// The pen-up packet's committed (non-preview) items, renamed from the
 /// process-global stroke id counter to `case` (the stable identity — see the
 /// comment inline below).
-fn committed_items(tool: ToolType, points: &[(f32, f32, f32, u64)], case: &str) -> serde_json::Value {
+fn committed_items(tool: ToolType, points: &[(f32, f32, f32, u64)], case: &str, style: Option<StrokeStyle>) -> serde_json::Value {
     let mut engine = WritingEngine::new("document_001", "Untitled", 1080.0, 1920.0);
     engine.set_tool(tool);
+    if let Some(style) = style {
+        engine.set_style(style);
+    }
     let packet = draw_stroke(&mut engine, points);
     let items: Vec<serde_json::Value> = packet
         .render_items
@@ -360,7 +363,7 @@ fn snapshot() -> String {
     for (tool_name, tool) in TOOLS {
         for seq in SEQUENCES {
             let case = format!("{tool_name}__{seq}");
-            let items = committed_items(tool.clone(), &sequence(seq), &case);
+            let items = committed_items(tool.clone(), &sequence(seq), &case, None);
             cases.push(serde_json::json!({ "case": case, "items": items }));
         }
     }
@@ -390,7 +393,7 @@ fn snapshot() -> String {
     }
     {
         let case = "pen__end_hold".to_string();
-        let items = committed_items(ToolType::Pen, &end_hold_sequence(), &case);
+        let items = committed_items(ToolType::Pen, &end_hold_sequence(), &case, None);
         assert_eq!(items[0]["tool_type"], "shape", "{case}: must snap");
         cases.push(serde_json::json!({ "case": case, "items": items }));
     }
@@ -422,6 +425,42 @@ fn committed_geometry_matches_snapshot() {
     let expected = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("missing snapshot {} ({e}); run with INKDESK_UPDATE_SNAPSHOTS=1", path.display()));
     assert!(actual == expected, "committed geometry changed vs {}", path.display());
+}
+
+/// D: pencil and fountain with `tilt_enabled = tilt_dynamics = true`, over the
+/// same six sequences and fixed 25°/8° tilt. A separate fixture, so the default
+/// (dynamics off) `committed.json` stays byte-identical.
+fn tilt_dynamics_snapshot() -> String {
+    use writing_engine::tool::{fountain_pen_tool, pencil_tool};
+    let mut cases = Vec::new();
+    for (tool_name, tool, mut style) in [
+        ("fountain_pen", ToolType::FountainPen, fountain_pen_tool::default_style()),
+        ("pencil", ToolType::Pencil, pencil_tool::default_style()),
+    ] {
+        style.tilt_enabled = true;
+        style.tilt_dynamics = true;
+        for seq in SEQUENCES {
+            let case = format!("{tool_name}__{seq}__tilt_dynamics");
+            let items = committed_items(tool.clone(), &sequence(seq), &case, Some(style.clone()));
+            cases.push(serde_json::json!({ "case": case, "items": items }));
+        }
+    }
+    serde_json::to_string_pretty(&cases).unwrap() + "\n"
+}
+
+#[test]
+fn tilt_dynamics_geometry_matches_snapshot() {
+    let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "fixtures", "geometry_invariance", "tilt_dynamics.json"]
+        .iter()
+        .collect();
+    let actual = tilt_dynamics_snapshot();
+    if std::env::var("INKDESK_UPDATE_SNAPSHOTS").is_ok_and(|v| v == "1") {
+        std::fs::write(&path, &actual).unwrap();
+        panic!("snapshot rewritten at {} — review the diff, then rerun without INKDESK_UPDATE_SNAPSHOTS", path.display());
+    }
+    let expected = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing snapshot {} ({e}); run with INKDESK_UPDATE_SNAPSHOTS=1", path.display()));
+    assert!(actual == expected, "tilt-dynamics geometry changed vs {}", path.display());
 }
 
 #[test]

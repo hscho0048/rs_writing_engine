@@ -276,7 +276,7 @@ fn append_stroke(
     let (red, green, blue) = parse_rgb(&stroke.style.color).unwrap_or((0.0, 0.0, 0.0));
     let graphics_state = if is_highlighter {
         "/GSHighlight"
-    } else if stroke.style.opacity < 0.99 {
+    } else if stroke.effective_opacity() < 0.99 {
         "/GSTranslucent"
     } else {
         "/GSNormal"

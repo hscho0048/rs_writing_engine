@@ -11,5 +11,6 @@ pub fn default_style() -> StrokeStyle {
         tilt_enabled: false,
         smoothing_level: 0.12,
         pressure_sensitivity: 1.0,
+        tilt_dynamics: false,
     }
 }
