@@ -222,3 +222,73 @@ fn empty_conversions_records_no_history() {
     let unchanged: Vec<String> = page.strokes.iter().map(|s| s.stroke_id.clone()).collect();
     assert_eq!(unchanged, original_order, "the page must be untouched");
 }
+
+#[test]
+fn reconverting_already_converted_ids_adds_nothing_and_records_no_history() {
+    let (mut engine, line_1, line_2) = engine_with_two_lines();
+    let original_order: Vec<String> = line_1.iter().chain(line_2.iter()).cloned().collect();
+    engine.convert_strokes_to_text("page_001", two_line_conversions(&line_1, &line_2));
+
+    let packet = engine.convert_strokes_to_text("page_001", two_line_conversions(&line_1, &line_2));
+
+    assert!(packet.render_items.is_empty(), "no orphan/duplicate text stroke");
+    assert!(packet.deleted_stroke_ids.is_empty());
+    let page = engine.document().get_page("page_001").expect("page exists");
+    assert_eq!(page.strokes.len(), 2, "still only the first pass's 2 text strokes");
+
+    // Only the first conversion is on the undo stack.
+    engine.undo();
+    assert!(!engine.can_undo(), "the second call must record no history");
+    let page = engine.document().get_page("page_001").expect("page exists");
+    let restored: Vec<String> = page.strokes.iter().map(|s| s.stroke_id.clone()).collect();
+    assert_eq!(restored, original_order);
+}
+
+#[test]
+fn host_input_is_sanitized() {
+    let (mut engine, line_1, line_2) = engine_with_two_lines();
+    let conversion = |ids: &[String], x: f32, y: f32, font_size: f32, text: &str| TextConversion {
+        stroke_ids: ids.to_vec(),
+        x,
+        y,
+        font_size,
+        color: "#000000".to_string(),
+        text: text.to_string(),
+    };
+
+    // Bad font sizes only: every conversion is skipped, nothing changes.
+    let packet = engine.convert_strokes_to_text(
+        "page_001",
+        vec![
+            conversion(&line_1, 1.0, 1.0, f32::NAN, "nan"),
+            conversion(&line_2, 1.0, 1.0, -10.0, "neg"),
+        ],
+    );
+    assert!(packet.render_items.is_empty());
+    assert!(packet.deleted_stroke_ids.is_empty());
+    assert!(!engine.can_undo(), "all-skipped conversion records no history");
+    assert_eq!(engine.document().get_page("page_001").unwrap().strokes.len(), 5);
+
+    // NaN coordinates clamp to 0, oversized font clamps to 200, a skipped
+    // conversion leaves its own ink alone.
+    engine.convert_strokes_to_text(
+        "page_001",
+        vec![
+            conversion(&line_1, f32::NAN, f32::INFINITY, 500.0, "big"),
+            conversion(&line_2, 1.0, 1.0, f32::NAN, "nan"),
+        ],
+    );
+    let page = engine.document().get_page("page_001").unwrap();
+    let big = page
+        .strokes
+        .iter()
+        .find(|s| s.text.as_deref() == Some("big"))
+        .expect("valid conversion added");
+    assert_eq!(big.points[0].x, 0.0);
+    assert!(big.points[0].y.is_finite());
+    assert_eq!(big.style.width, 200.0);
+    assert!(!page.strokes.iter().any(|s| s.text.as_deref() == Some("nan")));
+    for id in &line_2 {
+        assert!(page.strokes.iter().any(|s| &s.stroke_id == id), "skipped conversion's ink kept");
+    }
+}

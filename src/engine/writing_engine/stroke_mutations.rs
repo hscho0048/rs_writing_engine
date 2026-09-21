@@ -1,7 +1,7 @@
 ﻿use serde::Deserialize;
 
 use super::WritingEngine;
-use crate::geometry::Rect;
+use crate::geometry::{clamp_coordinate, Rect};
 use crate::history::command::Command;
 use crate::render::render_packet::RenderPacket;
 use crate::stroke::stroke::{next_stroke_id, Stroke};
@@ -73,9 +73,11 @@ impl WritingEngine {
     /// single undo entry (`Command::Batch { [DeleteStroke, AddStroke × n] }`).
     /// Each conversion's `stroke_ids` may include ids that don't exist or already
     /// belong to a text stroke; those are ignored rather than deleted (a text
-    /// stroke is never re-deleted by a later conversion pass). Empty
-    /// `conversions` or an unknown page records no history and returns the empty
-    /// current-page packet.
+    /// stroke is never re-deleted by a later conversion pass). A conversion with
+    /// no deletable ink left, or a non-finite / non-positive font size, is
+    /// skipped; x/y are clamped and the font size is clamped to 14..=200. If
+    /// nothing remains (or the page is unknown) no history is recorded and the
+    /// empty current-page packet is returned.
     pub fn convert_strokes_to_text(
         &mut self,
         page_id: &str,
@@ -90,16 +92,33 @@ impl WritingEngine {
                 return self.empty_current_page_packet();
             };
 
+            let is_deletable_ink = |id: &String| {
+                page.strokes
+                    .iter()
+                    .any(|stroke| &stroke.stroke_id == id && stroke.tool_type != ToolType::Text)
+            };
+            // Skip conversions the host can't have meant: a non-finite or
+            // non-positive font size, or no source ink left on the page (a
+            // repeated/stale request would otherwise add an orphan text stroke).
+            let conversions: Vec<TextConversion> = conversions
+                .into_iter()
+                .filter(|conversion| {
+                    conversion.font_size.is_finite()
+                        && conversion.font_size > 0.0
+                        && conversion.stroke_ids.iter().any(is_deletable_ink)
+                })
+                .collect();
+            if conversions.is_empty() {
+                return self.empty_current_page_packet();
+            }
+
             let mut deleted_ids: Vec<String> = Vec::new();
             for conversion in &conversions {
                 for stroke_id in &conversion.stroke_ids {
                     if deleted_ids.contains(stroke_id) {
                         continue;
                     }
-                    let is_deletable_ink = page.strokes.iter().any(|stroke| {
-                        &stroke.stroke_id == stroke_id && stroke.tool_type != ToolType::Text
-                    });
-                    if is_deletable_ink {
+                    if is_deletable_ink(stroke_id) {
                         deleted_ids.push(stroke_id.clone());
                     }
                 }
@@ -131,7 +150,7 @@ impl WritingEngine {
                 .map(|conversion| {
                     let style = StrokeStyle {
                         color: conversion.color,
-                        width: conversion.font_size,
+                        width: conversion.font_size.clamp(14.0, 200.0),
                         ..StrokeStyle::default()
                     };
                     let mut stroke = Stroke::new(
@@ -139,7 +158,11 @@ impl WritingEngine {
                         page_id.to_string(),
                         ToolType::Text,
                         style,
-                        vec![StrokePoint::new(conversion.x, conversion.y, 0)],
+                        vec![StrokePoint::new(
+                            clamp_coordinate(conversion.x),
+                            clamp_coordinate(conversion.y),
+                            0,
+                        )],
                         0,
                     );
                     stroke.text = Some(conversion.text);

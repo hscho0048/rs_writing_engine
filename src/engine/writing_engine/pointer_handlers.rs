@@ -288,7 +288,17 @@ impl WritingEngine {
     /// change lands on a suppressed sample, and is re-sent on the next one).
     fn hold_snap_move(&mut self, event: &InputEvent, at: Point) -> Option<RenderPacket> {
         if !self.hold_snap_active() {
-            return None;
+            // Snapping was turned off while the host still shows the shape: the
+            // raw delta would continue a preview the host doesn't have, so send
+            // the same full raw preview a cancel does.
+            if !self.hold_snap.shown || event.suppress_preview {
+                return None;
+            }
+            self.hold_snap = HoldSnap::default();
+            let builder = self.active_stroke_builder.as_mut()?;
+            let preview = builder.build_preview();
+            builder.mark_preview_emitted();
+            return Some(RenderPacket::from_stroke(&preview, true, self.bump_revision()));
         }
         let style = self.snap_style();
         let builder = self.active_stroke_builder.as_mut()?;

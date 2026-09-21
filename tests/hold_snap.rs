@@ -317,3 +317,32 @@ fn hold_snap_ms_zero_never_snaps() {
     assert!(shape_previews(&packets).is_empty());
     assert_eq!(committed(packets.last().unwrap()).tool_type, ToolType::Pen);
 }
+
+#[test]
+fn disabling_hold_snap_while_a_snap_is_shown_resends_full_ink() {
+    let mut engine = engine_with(ToolType::Pen);
+    let points = hold(line(), 450);
+    engine.handle_pointer_event(pen_event(InputEventType::PointerDown, points[0]));
+    let mut shown = false;
+    for point in &points[1..] {
+        let packet = engine.handle_pointer_event(pen_event(InputEventType::PointerMove, *point));
+        shown |= !shape_previews(std::slice::from_ref(&packet)).is_empty();
+    }
+    assert!(shown, "the snapped shape is shown");
+
+    engine.set_hold_snap_ms(0);
+    let (x, y, ts, _) = *points.last().unwrap();
+    let packet = engine.handle_pointer_event(pen_event(
+        InputEventType::PointerMove,
+        (x + 0.2, y, ts + 4, false),
+    ));
+    let preview = first_preview(&packet).expect("ink is re-sent");
+    assert_eq!(preview.tool_type, ToolType::Pen);
+    assert!(preview.points_start.is_none(), "a full ink item, not a stale delta");
+
+    let up = engine.handle_pointer_event(pen_event(
+        InputEventType::PointerUp,
+        (x + 0.4, y, ts + 8, false),
+    ));
+    assert_eq!(committed(&up).tool_type, ToolType::Pen);
+}
