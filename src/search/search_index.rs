@@ -5,7 +5,11 @@ use crate::geometry::Rect;
 use super::handwriting_index::HandwritingIndexEntry;
 use super::ocr_result::OcrResult;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Every field but `text` is optional on the wire: the home screen sends
+/// `{ text, limit }` and, without these defaults, serde rejected it for the
+/// missing `case_sensitive` — so library search silently returned nothing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchQuery {
     pub text: String,
     pub page_id: Option<String>,
@@ -200,4 +204,19 @@ fn score_entry(entry: &HandwritingIndexEntry, match_count: usize) -> f32 {
     let confidence = entry.confidence.clamp(0.0, 1.0);
     let match_bonus = (match_count as f32 * 0.08).min(0.3);
     (confidence * 0.7) + 0.3 + match_bonus
+}
+
+#[cfg(test)]
+mod query_wire_tests {
+    use super::SearchQuery;
+
+    /// The home screen's query carries only `text` and `limit`.
+    #[test]
+    fn a_text_and_limit_only_query_deserializes() {
+        let query: SearchQuery = serde_json::from_str(r#"{"text":"메모","limit":60}"#).expect("partial query");
+        assert_eq!(query.text, "메모");
+        assert_eq!(query.limit, Some(60));
+        assert!(!query.case_sensitive);
+        assert_eq!((query.page_id, query.min_confidence), (None, None));
+    }
 }
