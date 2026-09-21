@@ -80,7 +80,28 @@ fn rectangle_fit_confidence(points: &[StrokePoint], bounds: Rect, diagonal: f32)
         .map(|point| distance_to_nearest_edge(point.x, point.y, bounds))
         .sum();
     let average_edge_distance = total_edge_distance / points.len() as f32;
-    (1.0 - average_edge_distance / diagonal).clamp(0.0, 1.0)
+    let edge_score = (1.0 - average_edge_distance / diagonal).clamp(0.0, 1.0);
+    // Edge distance alone cannot tell a circle from a square: a circle's points
+    // sit within ~0.15 diagonals of the box everywhere, so it scored ~0.97 as a
+    // rectangle and beat the ellipse fit. The enclosed area can: a rectangle
+    // fills its bounding box, an ellipse only π/4 of it.
+    edge_score * enclosed_area_ratio(points, bounds).clamp(0.0, 1.0)
+}
+
+/// |shoelace area of the closed polygon| / bounding-box area (0 for a
+/// degenerate box). ~1 for a rectangle, ~0.785 for an ellipse.
+fn enclosed_area_ratio(points: &[StrokePoint], bounds: Rect) -> f32 {
+    let box_area = bounds.width * bounds.height;
+    if box_area < f32::EPSILON {
+        return 0.0;
+    }
+    let mut twice_area = 0.0f32;
+    for index in 0..points.len() {
+        let a = &points[index];
+        let b = &points[(index + 1) % points.len()];
+        twice_area += a.x * b.y - b.x * a.y;
+    }
+    (twice_area.abs() * 0.5) / box_area
 }
 
 /// The closure gate shared by the rectangle and ellipse fits: the stroke ends
@@ -313,5 +334,30 @@ mod tests {
         assert_eq!(xs.iter().cloned().fold(f32::MIN, f32::max), bounds.right());
         assert_eq!(ys.iter().cloned().fold(f32::MAX, f32::min), bounds.y);
         assert_eq!(ys.iter().cloned().fold(f32::MIN, f32::max), bounds.bottom());
+    }
+
+    /// A hand-drawn circle (6-unit radial wobble on r=100) used to score ~0.95
+    /// as a rectangle and out-rank the ellipse fit, so hold-to-snap turned every
+    /// circle into a box. The area ratio (π/4 for a circle) now holds it under
+    /// the 0.82 gate while the ellipse fit stays above it.
+    #[test]
+    fn a_wobbly_circle_is_not_a_rectangle_but_is_an_ellipse() {
+        let wobble = |i: usize| ((i as f32 * 12.9898).sin() * 43758.5453).fract() * 12.0 - 6.0;
+        let coords: Vec<(f32, f32)> = (0..80)
+            .map(|i| {
+                let angle = i as f32 / 79.0 * std::f32::consts::TAU;
+                let radius = 100.0 + wobble(i);
+                (200.0 + radius * angle.cos(), 200.0 + radius * angle.sin())
+            })
+            .collect();
+        let points = points_at(&coords);
+        let rect = fit_shape(&points).expect("closed loop classifies");
+        assert_eq!(rect.shape_type, ShapeType::Rectangle);
+        assert!(rect.confidence < 0.82, "rectangle confidence was {}", rect.confidence);
+        let ellipse = fit_ellipse(&points).expect("closed loop fits an ellipse");
+        assert!(ellipse.confidence >= 0.82, "ellipse confidence was {}", ellipse.confidence);
+        // A real rectangle keeps its score: the area ratio is ~1.
+        let square = points_at(&[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0), (100.0, 50.0), (100.0, 100.0), (50.0, 100.0), (0.0, 100.0), (0.0, 50.0), (0.0, 0.0)]);
+        assert!(fit_shape(&square).expect("classifies").confidence >= 0.95);
     }
 }
