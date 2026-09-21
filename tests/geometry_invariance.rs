@@ -182,18 +182,31 @@ fn committed_items(tool: ToolType, points: &[(f32, f32, f32, u64)], case: &str) 
     serde_json::Value::Array(items)
 }
 
-/// B guard: commit a base stroke, draw `tool`'s `seq` over it, and return the
-/// test stroke's committed items plus its pen-up packet's (sorted, id-normalized)
-/// deletion lists. Only the second (test) stroke's commit is snapshotted.
-fn committed_items_over_ink(tool: ToolType, seq: &str, case: &str) -> (serde_json::Value, Vec<String>, Vec<String>) {
+/// B guard: commit a base stroke, draw `tool`'s stroke (given as raw points)
+/// over it, and return the test stroke's committed items plus its pen-up
+/// packet's (sorted, id-normalized) deletion lists. Only the second (test)
+/// stroke's commit is snapshotted.
+///
+/// A scribble-to-erase pen-up commits nothing (its `render_items` is empty,
+/// since the packet is a deletion, not a commit), so `test_id` falls back to
+/// the packet's own `discarded_stroke_ids` — the scribble's id — to keep the
+/// deletion/discard lists normalized to stable case names instead of raw
+/// (test-order-dependent) generated ids. Callers decide whether an empty
+/// `items` is acceptable for their case; this function does not assert on it.
+fn committed_items_over_ink(tool: ToolType, points: &[(f32, f32, f32, u64)], case: &str) -> (serde_json::Value, Vec<String>, Vec<String>) {
     let mut engine = WritingEngine::new("document_001", "Untitled", 1080.0, 1920.0);
     engine.set_tool(ToolType::Pen);
     let base_packet = draw_stroke(&mut engine, &base_stroke_points());
     let base_id = base_packet.render_items.iter().find(|item| !item.is_preview).map(|item| item.stroke_id.clone());
 
     engine.set_tool(tool);
-    let packet = draw_stroke(&mut engine, &sequence(seq));
-    let test_id = packet.render_items.iter().find(|item| !item.is_preview).map(|item| item.stroke_id.clone());
+    let packet = draw_stroke(&mut engine, points);
+    let test_id = packet
+        .render_items
+        .iter()
+        .find(|item| !item.is_preview)
+        .map(|item| item.stroke_id.clone())
+        .or_else(|| packet.discarded_stroke_ids.first().cloned());
 
     let base_name = format!("{case}__base");
     let normalize = |id: &String| -> String {
@@ -222,8 +235,114 @@ fn committed_items_over_ink(tool: ToolType, seq: &str, case: &str) -> (serde_jso
             serde_json::to_value(item).expect("RenderItem serializes")
         })
         .collect();
-    assert!(!items.is_empty(), "{case}: pen-up committed nothing");
     (serde_json::Value::Array(items), deleted, discarded)
+}
+
+/// B guard: a zig-zag that sweeps across the base stroke's full width on
+/// every leg while inching down in y just enough to reach the (thin) base
+/// line — the oscillation (x) range must stay far bigger than the drift (y)
+/// range, or the covariance's principal axis follows the drift instead of
+/// the oscillation and the reversal count collapses to ~0 (see
+/// `eraser/scribble.rs`'s own unit tests for the same threshold math).
+fn scribble_sequence() -> Vec<(f32, f32, f32, u64)> {
+    let base = base_stroke_points();
+    let min_x = base.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+    let max_x = base.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+    let base_y = base[0].1;
+
+    let legs = 10usize;
+    let mut vertices = vec![(min_x - 10.0, base_y - 5.0)];
+    let mut y = base_y - 5.0;
+    for i in 0..legs {
+        let x = if i % 2 == 0 { max_x + 10.0 } else { min_x - 10.0 };
+        y += 1.0;
+        vertices.push((x, y));
+    }
+
+    let mut points = Vec::new();
+    let mut ts = 0u64;
+    for pair in vertices.windows(2) {
+        let (x0, y0) = pair[0];
+        let (x1, y1) = pair[1];
+        let dist = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+        let steps = (dist / 4.0).round().max(1.0) as usize;
+        for s in 0..steps {
+            let t = s as f32 / steps as f32;
+            points.push((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.5, ts));
+            ts += 4;
+        }
+    }
+    let last = *vertices.last().unwrap();
+    points.push((last.0, last.1, 0.5, ts));
+    points
+}
+
+/// B guard: 8 separate straight diagonal strokes over the base stroke's
+/// width. Each is a straight line (0 principal-axis reversals), so none of
+/// them is ever a scribble — crosshatch shading must commit every stroke.
+fn crosshatch_sequences() -> Vec<Vec<(f32, f32, f32, u64)>> {
+    let base = base_stroke_points();
+    let min_x = base.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+    let max_x = base.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+    let leg_width = (max_x - min_x) / 8.0;
+    let base_y = base[0].1;
+
+    (0..8)
+        .map(|i| {
+            let x0 = min_x + i as f32 * leg_width;
+            let x1 = x0 + leg_width;
+            let steps = 20usize;
+            (0..=steps)
+                .map(|s| {
+                    let t = s as f32 / steps as f32;
+                    (x0 + (x1 - x0) * t, base_y - 50.0 + 100.0 * t, 0.5, s as u64 * 4)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// B guard: like `committed_items_over_ink`, but for 8 separate crosshatch
+/// strokes drawn over the base — the concatenated committed items of all 8,
+/// and the union of their (expected-empty) deletion/discard lists.
+fn committed_items_crosshatch_over_ink(case: &str) -> (serde_json::Value, Vec<String>, Vec<String>) {
+    let mut engine = WritingEngine::new("document_001", "Untitled", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Pen);
+    let base_packet = draw_stroke(&mut engine, &base_stroke_points());
+    let base_id = base_packet.render_items.iter().find(|item| !item.is_preview).map(|item| item.stroke_id.clone());
+
+    let mut all_items = Vec::new();
+    let mut deleted: Vec<String> = Vec::new();
+    let mut discarded: Vec<String> = Vec::new();
+    for (index, seq) in crosshatch_sequences().into_iter().enumerate() {
+        let packet = draw_stroke(&mut engine, &seq);
+        let stroke_name = format!("{case}__{index}");
+        let test_id = packet.render_items.iter().find(|item| !item.is_preview).map(|item| item.stroke_id.clone());
+
+        let normalize = |id: &String| -> String {
+            if Some(id) == test_id.as_ref() {
+                stroke_name.clone()
+            } else if Some(id) == base_id.as_ref() {
+                format!("{case}__base")
+            } else {
+                id.clone()
+            }
+        };
+        deleted.extend(packet.deleted_stroke_ids.iter().map(&normalize));
+        discarded.extend(packet.discarded_stroke_ids.iter().map(&normalize));
+
+        for mut item in packet.render_items.into_iter().filter(|item| !item.is_preview) {
+            if item.grain_seed.as_deref() == Some(item.stroke_id.as_str()) {
+                item.grain_seed = Some(stroke_name.clone());
+            }
+            item.stroke_id = stroke_name.clone();
+            all_items.push(serde_json::to_value(item).expect("RenderItem serializes"));
+        }
+    }
+    deleted.sort();
+    discarded.sort();
+    assert!(!all_items.is_empty(), "{case}: crosshatch committed nothing");
+    (serde_json::Value::Array(all_items), deleted, discarded)
 }
 
 fn snapshot() -> String {
@@ -238,7 +357,8 @@ fn snapshot() -> String {
     for (tool_name, tool) in INK_TOOLS {
         for seq in SEQUENCES {
             let case = format!("{tool_name}__{seq}__over_ink");
-            let (items, deleted_stroke_ids, discarded_stroke_ids) = committed_items_over_ink(tool.clone(), seq, &case);
+            let (items, deleted_stroke_ids, discarded_stroke_ids) = committed_items_over_ink(tool.clone(), &sequence(seq), &case);
+            assert!(!items.as_array().unwrap().is_empty(), "{case}: pen-up committed nothing");
             cases.push(serde_json::json!({
                 "case": case,
                 "items": items,
@@ -246,6 +366,27 @@ fn snapshot() -> String {
                 "discarded_stroke_ids": discarded_stroke_ids,
             }));
         }
+    }
+    {
+        let case = "pen__scribble__over_ink".to_string();
+        let (items, deleted_stroke_ids, discarded_stroke_ids) =
+            committed_items_over_ink(ToolType::Pen, &scribble_sequence(), &case);
+        cases.push(serde_json::json!({
+            "case": case,
+            "items": items,
+            "deleted_stroke_ids": deleted_stroke_ids,
+            "discarded_stroke_ids": discarded_stroke_ids,
+        }));
+    }
+    {
+        let case = "pen__crosshatch__over_ink".to_string();
+        let (items, deleted_stroke_ids, discarded_stroke_ids) = committed_items_crosshatch_over_ink(&case);
+        cases.push(serde_json::json!({
+            "case": case,
+            "items": items,
+            "deleted_stroke_ids": deleted_stroke_ids,
+            "discarded_stroke_ids": discarded_stroke_ids,
+        }));
     }
     cases.sort_by(|a, b| a["case"].as_str().cmp(&b["case"].as_str()));
     serde_json::to_string_pretty(&cases).unwrap() + "\n"

@@ -1,11 +1,13 @@
 use super::WritingEngine;
 use crate::eraser::eraser_engine::EraserEngine;
+use crate::eraser::hit_test::sample_eraser_path;
 use crate::eraser::stroke_splitter::split_stroke_at_eraser_contacts;
 use crate::geometry::{Point, Rect};
 use crate::history::command::Command;
 use crate::input::input_event::{EraserMode, InputEvent, InputEventType};
 use crate::render::render_packet::RenderPacket;
 use crate::stroke::stroke::Stroke;
+use crate::stroke::stroke_builder::StrokeBuilder;
 
 impl WritingEngine {
     pub(super) fn eraser_centers_for_event(
@@ -137,7 +139,30 @@ impl WritingEngine {
         if hit_strokes.is_empty() {
             return self.empty_event_packet(&event);
         }
+        let Some((deleted_ids, dirty_rects)) =
+            self.delete_strokes_and_record(&event.page_id, hit_strokes)
+        else {
+            return self.empty_event_packet(&event);
+        };
 
+        RenderPacket::deletion(
+            event.page_id,
+            deleted_ids,
+            dirty_rects,
+            self.bump_revision(),
+        )
+    }
+
+    /// Remove `hit_strokes` from `page_id` and record one `Command::DeleteStroke`
+    /// undo entry covering all of them (z-order preserved via each stroke's
+    /// index before removal). Shared by the stroke eraser and scribble-to-erase
+    /// (`erase_by_scribble`), which both delete a batch of strokes as a single
+    /// undo step. `None` if the page doesn't exist.
+    fn delete_strokes_and_record(
+        &mut self,
+        page_id: &str,
+        hit_strokes: Vec<Stroke>,
+    ) -> Option<(Vec<String>, Vec<Rect>)> {
         let deleted_ids: Vec<String> = hit_strokes
             .iter()
             .map(|stroke| stroke.stroke_id.clone())
@@ -147,9 +172,7 @@ impl WritingEngine {
             .map(|stroke| stroke.bounding_box)
             .collect();
 
-        let Some(page_mut) = self.current_document.get_page_mut(&event.page_id) else {
-            return self.empty_event_packet(&event);
-        };
+        let page_mut = self.current_document.get_page_mut(page_id)?;
         // Record each stroke's current index before removal so undo can restore z-order.
         let indices: Vec<usize> = deleted_ids
             .iter()
@@ -164,38 +187,43 @@ impl WritingEngine {
         page_mut.remove_strokes_by_ids(&deleted_ids);
 
         let command = Command::DeleteStroke {
-            page_id: event.page_id.clone(),
+            page_id: page_id.to_string(),
             strokes: hit_strokes,
             indices,
         };
-        self.undo_redo_manager.record(command.clone());
+        self.undo_redo_manager.record(command);
 
-        RenderPacket::deletion(
-            event.page_id,
-            deleted_ids,
-            dirty_rects,
-            self.bump_revision(),
-        )
-    }
-}
-
-fn sample_eraser_path(start: Point, end: Point, radius: f32) -> Vec<Point> {
-    let distance = start.distance_to(end);
-    if !distance.is_finite() || distance <= f32::EPSILON {
-        return vec![end];
+        Some((deleted_ids, dirty_rects))
     }
 
-    let step = (radius * 0.6).max(2.0);
-    // Clamp the sample count so degenerate/garbage coordinates (huge distance or
-    // tiny scale) can't drive an unbounded allocation.
-    let steps = ((distance / step).ceil().max(1.0) as usize).min(4096);
-    (1..=steps)
-        .map(|index| {
-            let t = index as f32 / steps as f32;
-            Point::new(
-                start.x + (end.x - start.x) * t,
-                start.y + (end.y - start.y) * t,
-            )
-        })
-        .collect()
+    /// PointerUp recognized the finished stroke as a scribble covering
+    /// `targets` (already filtered by `eraser::scribble::scribble_targets`):
+    /// delete them as a single undo step, same as the stroke eraser, and
+    /// discard the scribble itself — via `builder.discarded_preview()` — so it
+    /// never commits. See `handle_writing_event`'s PointerUp branch.
+    pub(super) fn erase_by_scribble(
+        &mut self,
+        builder: StrokeBuilder,
+        targets: Vec<Stroke>,
+        event: &InputEvent,
+    ) -> RenderPacket {
+        let (_, scribble_id, scribble_bounds) = builder.discarded_preview();
+        let page_id = event.page_id.clone();
+
+        let Some((deleted_ids, mut dirty_rects)) =
+            self.delete_strokes_and_record(&page_id, targets)
+        else {
+            return RenderPacket::discard(
+                page_id,
+                vec![scribble_id],
+                vec![scribble_bounds],
+                self.bump_revision(),
+            );
+        };
+        dirty_rects.push(scribble_bounds);
+
+        let mut packet = RenderPacket::deletion(page_id, deleted_ids, dirty_rects, self.bump_revision());
+        packet.discarded_stroke_ids = vec![scribble_id];
+        packet
+    }
 }

@@ -115,6 +115,12 @@ impl StrokeBuilder {
         &self.points
     }
 
+    /// The style this stroke is being drawn with. Lets a caller (scribble-to-erase)
+    /// read the in-flight width without consuming the builder.
+    pub(crate) fn style(&self) -> &StrokeStyle {
+        &self.style
+    }
+
     pub fn build_preview(&self) -> Stroke {
         let points = self.smoothed_points();
         self.apply_audio_metadata(Stroke::new(

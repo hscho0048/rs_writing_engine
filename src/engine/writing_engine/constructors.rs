@@ -63,6 +63,7 @@ impl WritingEngine {
             pointer_state: PointerState::default(),
             revision: 0,
             is_gesture_mode: false,
+            scribble_erase_enabled: true,
         }
     }
 

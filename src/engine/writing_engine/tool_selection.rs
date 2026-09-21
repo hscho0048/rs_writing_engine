@@ -68,6 +68,13 @@ impl WritingEngine {
         self.palm_rejection_ms
     }
 
+    /// Toggle scribble-to-erase (default on). A host preference, pushed once
+    /// on change — see `eraser::scribble` and `handle_writing_event`'s
+    /// PointerUp branch.
+    pub fn set_scribble_erase_enabled(&mut self, enabled: bool) {
+        self.scribble_erase_enabled = enabled;
+    }
+
     pub fn translate_selection(
         &mut self,
         page_id: &str,

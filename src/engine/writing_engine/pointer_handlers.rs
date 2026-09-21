@@ -1,5 +1,6 @@
 use super::constructors::PDF_TEXT_BLOCK_ID;
 use super::{ActiveStroke, WritingEngine};
+use crate::eraser::scribble::{is_scribble, scribble_targets};
 use crate::geometry::{clamp_coordinate, clamp_dimension, Point};
 use crate::input::input_event::{InputEvent, InputEventType, PointerType};
 use crate::input::touch_blocker::{InputDisposition, TouchBlocker};
@@ -314,6 +315,21 @@ impl WritingEngine {
                     return self.empty_event_packet(&event);
                 };
                 builder.add_point(stroke_point);
+
+                if self.scribble_erase_enabled
+                    && !matches!(self.current_tool, ToolType::Highlighter)
+                    && is_scribble(builder.points())
+                {
+                    let targets = self
+                        .current_document
+                        .get_page(&event.page_id)
+                        .map(|page| scribble_targets(page, builder.points(), builder.style().width))
+                        .unwrap_or_default();
+                    if !targets.is_empty() {
+                        return self.erase_by_scribble(builder, targets, &event);
+                    }
+                }
+
                 let Some(stroke) = builder.finish() else {
                     return self.empty_event_packet(&event);
                 };

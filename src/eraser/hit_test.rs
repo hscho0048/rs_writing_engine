@@ -33,6 +33,32 @@ pub fn point_hits_eraser(point: Point, center: Point, radius: f32) -> bool {
     point.distance_to(center) <= radius
 }
 
+/// Densify a straight hop between two successive pointer samples into a chain
+/// of eraser-radius-scaled sample points, so a fast swipe still catches
+/// everything under the segment instead of just its two endpoints. Shared by
+/// the stroke/area eraser and scribble-to-erase (`eraser/scribble.rs`), which
+/// both sweep an eraser-shaped hit test along a sequence of raw points.
+pub fn sample_eraser_path(start: Point, end: Point, radius: f32) -> Vec<Point> {
+    let distance = start.distance_to(end);
+    if !distance.is_finite() || distance <= f32::EPSILON {
+        return vec![end];
+    }
+
+    let step = (radius * 0.6).max(2.0);
+    // Clamp the sample count so degenerate/garbage coordinates (huge distance or
+    // tiny scale) can't drive an unbounded allocation.
+    let steps = ((distance / step).ceil().max(1.0) as usize).min(4096);
+    (1..=steps)
+        .map(|index| {
+            let t = index as f32 / steps as f32;
+            Point::new(
+                start.x + (end.x - start.x) * t,
+                start.y + (end.y - start.y) * t,
+            )
+        })
+        .collect()
+}
+
 fn segment_distance_to_point(start: Point, end: Point, point: Point) -> f32 {
     let dx = end.x - start.x;
     let dy = end.y - start.y;
