@@ -1,0 +1,3 @@
+# Byte-compared snapshots: keep LF on every checkout (core.autocrlf would
+# rewrite them to CRLF and fail tests/geometry_invariance.rs).
+tests/fixtures/geometry_invariance/** text eol=lf
