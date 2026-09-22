@@ -4,6 +4,7 @@
 use writing_engine::render::render_layer::RenderLayerKind;
 use writing_engine::storage::deserializer::from_json;
 use writing_engine::storage::page_data::ImageItem;
+use writing_engine::stroke::stroke::Stroke;
 use writing_engine::{
     InputEvent, InputEventType, PointerType, RenderPacket, ToolType, WritingEngine,
 };
@@ -389,6 +390,137 @@ fn select_items_selects_an_image_by_id_and_drops_unknown_ids() {
     assert_eq!((item.bounding_box.x, item.bounding_box.y), (15.0, 15.0));
     let cleared = engine.select_items(PAGE, &[]);
     assert!(cleared.selected_stroke_ids.is_empty());
+}
+
+/// Oracle: locks in the exact `RenderPacket` (and undo) that selection
+/// transforms produce today, composed from the same public API the old
+/// `update_selected_strokes` uses, so the Task 5 refactor can't drift.
+#[test]
+fn selection_transform_packets_are_unchanged() {
+    fn setup() -> WritingEngine {
+        let mut engine = engine();
+        engine.add_image(PAGE, image("image_1", 100.0, 100.0, 50.0, 50.0));
+        draw(&mut engine, &[(10.0, 10.0), (30.0, 30.0), (50.0, 10.0)]);
+        draw(&mut engine, &[(60.0, 60.0), (80.0, 80.0), (100.0, 60.0)]);
+        lasso_rect(&mut engine, 0.0, 0.0, 200.0, 200.0);
+        assert_eq!(
+            engine
+                .document()
+                .get_page(PAGE)
+                .unwrap()
+                .selected_stroke_ids
+                .len(),
+            3
+        );
+        engine
+    }
+
+    // translate_selection: strokes + image all move.
+    {
+        let mut engine = setup();
+        let page_before = engine.document().get_page(PAGE).unwrap().clone();
+        let selected_ids = page_before.selected_stroke_ids.clone();
+        let image_before = page_before.images[0].clone();
+
+        let packet = engine.translate_selection(PAGE, 5.0, -3.0, 42);
+
+        let page_after = engine.document().get_page(PAGE).unwrap().clone();
+        let strokes_after = page_after.strokes.clone();
+        let image_after = page_after.images[0].clone();
+
+        let mut dirty_rects = Vec::new();
+        for (before, after) in page_before.strokes.iter().zip(strokes_after.iter()) {
+            dirty_rects.push(before.bounding_box);
+            dirty_rects.push(after.bounding_box);
+        }
+        dirty_rects.push(image_before.bounds());
+
+        let mut expected = RenderPacket::updates(
+            PAGE.to_string(),
+            &strokes_after.iter().collect::<Vec<&Stroke>>(),
+            dirty_rects,
+            selected_ids,
+            packet.revision,
+        );
+        let images_packet =
+            RenderPacket::from_images(PAGE, std::slice::from_ref(&image_after), packet.revision);
+        expected.render_items.splice(0..0, images_packet.render_items);
+        expected.dirty_regions.extend(images_packet.dirty_regions);
+
+        assert_eq!(packet, expected);
+
+        engine.undo();
+        assert_eq!(engine.document().get_page(PAGE).unwrap(), &page_before);
+    }
+
+    // scale_selection: strokes + image all resize.
+    {
+        let mut engine = setup();
+        let page_before = engine.document().get_page(PAGE).unwrap().clone();
+        let selected_ids = page_before.selected_stroke_ids.clone();
+        let image_before = page_before.images[0].clone();
+
+        let packet = engine.scale_selection(PAGE, 0.0, 0.0, 2.0, 1.5, 42);
+
+        let page_after = engine.document().get_page(PAGE).unwrap().clone();
+        let strokes_after = page_after.strokes.clone();
+        let image_after = page_after.images[0].clone();
+
+        let mut dirty_rects = Vec::new();
+        for (before, after) in page_before.strokes.iter().zip(strokes_after.iter()) {
+            dirty_rects.push(before.bounding_box);
+            dirty_rects.push(after.bounding_box);
+        }
+        dirty_rects.push(image_before.bounds());
+
+        let mut expected = RenderPacket::updates(
+            PAGE.to_string(),
+            &strokes_after.iter().collect::<Vec<&Stroke>>(),
+            dirty_rects,
+            selected_ids,
+            packet.revision,
+        );
+        let images_packet =
+            RenderPacket::from_images(PAGE, std::slice::from_ref(&image_after), packet.revision);
+        expected.render_items.splice(0..0, images_packet.render_items);
+        expected.dirty_regions.extend(images_packet.dirty_regions);
+
+        assert_eq!(packet, expected);
+
+        engine.undo();
+        assert_eq!(engine.document().get_page(PAGE).unwrap(), &page_before);
+    }
+
+    // set_selection_color: strokes only, image untouched → no image items.
+    {
+        let mut engine = setup();
+        let page_before = engine.document().get_page(PAGE).unwrap().clone();
+        let selected_ids = page_before.selected_stroke_ids.clone();
+
+        let packet = engine.set_selection_color(PAGE, "#ff0000".to_string(), 42);
+
+        let page_after = engine.document().get_page(PAGE).unwrap().clone();
+        let strokes_after = page_after.strokes.clone();
+
+        let mut dirty_rects = Vec::new();
+        for (before, after) in page_before.strokes.iter().zip(strokes_after.iter()) {
+            dirty_rects.push(before.bounding_box);
+            dirty_rects.push(after.bounding_box);
+        }
+
+        let expected = RenderPacket::updates(
+            PAGE.to_string(),
+            &strokes_after.iter().collect::<Vec<&Stroke>>(),
+            dirty_rects,
+            selected_ids,
+            packet.revision,
+        );
+
+        assert_eq!(packet, expected);
+
+        engine.undo();
+        assert_eq!(engine.document().get_page(PAGE).unwrap(), &page_before);
+    }
 }
 
 #[test]

@@ -1,5 +1,7 @@
 use super::WritingEngine;
 use crate::history::command::Command;
+use crate::render::dirty_region::DirtyRegion;
+use crate::render::render_item::RenderItem;
 use crate::render::render_packet::RenderPacket;
 use crate::storage::page_data::ImageItem;
 use crate::stroke::stroke::Stroke;
@@ -31,8 +33,9 @@ impl WritingEngine {
         }
 
         let mut dirty_rects = Vec::new();
-        let mut updates = Vec::new();
-        let mut image_updates = Vec::new();
+        let mut changed_stroke_ids = Vec::new();
+        let mut changed_image_ids = Vec::new();
+        let mut commands: Vec<Command> = Vec::new();
 
         if let Some(page) = self.current_document.get_page_mut(page_id) {
             for stroke in &mut page.strokes {
@@ -52,7 +55,12 @@ impl WritingEngine {
 
                 dirty_rects.push(before.bounding_box);
                 dirty_rects.push(stroke.bounding_box);
-                updates.push((before, stroke.clone()));
+                changed_stroke_ids.push(stroke.stroke_id.clone());
+                commands.push(Command::UpdateStroke {
+                    page_id: page_id.to_string(),
+                    before,
+                    after: stroke.clone(),
+                });
             }
             for image in &mut page.images {
                 if !selected_stroke_ids.contains(&image.image_id) {
@@ -64,54 +72,57 @@ impl WritingEngine {
                     continue;
                 }
                 dirty_rects.push(before.bounds());
-                image_updates.push((before, image.clone()));
+                changed_image_ids.push(image.image_id.clone());
+                commands.push(Command::UpdateImage {
+                    page_id: page_id.to_string(),
+                    before,
+                    after: image.clone(),
+                });
             }
         }
 
-        if updates.is_empty() && image_updates.is_empty() {
+        if commands.is_empty() {
             return self.selection_packet_for_page(page_id);
         }
 
-        let updated_strokes: Vec<Stroke> = updates.iter().map(|(_, after)| after.clone()).collect();
-        let updated_images: Vec<ImageItem> = image_updates
-            .iter()
-            .map(|(_, after)| after.clone())
-            .collect();
-
-        let mut commands: Vec<Command> = updates
-            .into_iter()
-            .map(|(before, after)| Command::UpdateStroke {
-                page_id: page_id.to_string(),
-                before,
-                after,
-            })
-            .chain(
-                image_updates
-                    .into_iter()
-                    .map(|(before, after)| Command::UpdateImage {
-                        page_id: page_id.to_string(),
-                        before,
-                        after,
-                    }),
-            )
-            .collect();
         let command = if commands.len() == 1 {
             commands.remove(0)
         } else {
             Command::Batch { commands }
         };
-        self.undo_redo_manager.record(command.clone());
+        self.undo_redo_manager.record(command);
 
+        let revision = self.bump_revision();
+        let page = self
+            .current_document
+            .get_page(page_id)
+            .expect("page existed above");
+
+        let changed_strokes: Vec<&Stroke> = page
+            .strokes
+            .iter()
+            .filter(|stroke| changed_stroke_ids.contains(&stroke.stroke_id))
+            .collect();
         let mut packet = RenderPacket::updates(
             page_id.to_string(),
-            &updated_strokes,
+            &changed_strokes,
             dirty_rects,
             selected_stroke_ids,
-            self.bump_revision(),
+            revision,
         );
-        let images = RenderPacket::from_images(page_id, &updated_images, packet.revision);
-        packet.render_items.splice(0..0, images.render_items);
-        packet.dirty_regions.extend(images.dirty_regions);
+
+        let image_items = page
+            .images
+            .iter()
+            .filter(|image| changed_image_ids.contains(&image.image_id));
+        let mut image_render_items = Vec::new();
+        let mut image_dirty_regions = Vec::new();
+        for image in image_items {
+            image_render_items.push(RenderItem::from_image(image));
+            image_dirty_regions.push(DirtyRegion::new(image.bounds()));
+        }
+        packet.render_items.splice(0..0, image_render_items);
+        packet.dirty_regions.extend(image_dirty_regions);
         packet
     }
 

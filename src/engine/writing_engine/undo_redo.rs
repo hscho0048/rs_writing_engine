@@ -223,7 +223,7 @@ impl WritingEngine {
         };
         RenderPacket::updates(
             page_id.to_string(),
-            std::slice::from_ref(replacement),
+            &[replacement],
             vec![removed.bounding_box, replacement.bounding_box],
             selected_stroke_ids,
             self.bump_revision(),

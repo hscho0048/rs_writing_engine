@@ -199,7 +199,7 @@ impl RenderPacket {
 
     pub fn updates(
         page_id: impl Into<String>,
-        updated_strokes: &[Stroke],
+        updated_strokes: &[&Stroke],
         dirty_rects: Vec<Rect>,
         selected_stroke_ids: Vec<String>,
         revision: u64,
