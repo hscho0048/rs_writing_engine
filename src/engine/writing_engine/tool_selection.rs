@@ -22,13 +22,19 @@ impl WritingEngine {
         &self.current_tool
     }
 
-    pub(super) fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
+    /// The single source of tool style presets: platform shells (Tauri's
+    /// `style_for_tool`) build on this instead of keeping their own table.
+    pub fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
         match tool_type {
             ToolType::Pen | ToolType::Ballpoint => pen_tool::default_style(),
             ToolType::FountainPen => fountain_pen_tool::default_style(),
             ToolType::Pencil => pencil_tool::default_style(),
             ToolType::Highlighter => highlighter_tool::default_style(),
-            ToolType::Eraser => StrokeStyle::pen("#FFFFFF", 24.0),
+            ToolType::Eraser => StrokeStyle {
+                pressure_enabled: false,
+                smoothing_level: 0.0,
+                ..StrokeStyle::pen("#FFFFFF", 24.0)
+            },
             ToolType::Lasso => StrokeStyle::pen("#22685F", 2.0),
             ToolType::Shape => StrokeStyle::pen("#1D4ED8", 4.0),
             ToolType::Text => {
