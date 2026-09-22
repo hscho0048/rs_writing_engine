@@ -118,15 +118,27 @@ impl WorkspaceEngine {
         self.documents.get_mut(document_id)
     }
 
+    pub fn engine_or_err(&self, document_id: &str) -> Result<&WritingEngine, WorkspaceError> {
+        self.documents
+            .get(document_id)
+            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))
+    }
+
+    pub fn engine_mut_or_err(
+        &mut self,
+        document_id: &str,
+    ) -> Result<&mut WritingEngine, WorkspaceError> {
+        self.documents
+            .get_mut(document_id)
+            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))
+    }
+
     pub fn handle_pointer_event(
         &mut self,
         event: InputEvent,
     ) -> Result<RenderPacket, WorkspaceError> {
         let document_id = event.document_id.clone();
-        let engine = self
-            .documents
-            .get_mut(&document_id)
-            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.clone()))?;
+        let engine = self.engine_mut_or_err(&document_id)?;
         Ok(engine.handle_pointer_event(event))
     }
 
@@ -156,10 +168,7 @@ impl WorkspaceEngine {
         width: f32,
         height: f32,
     ) -> Result<RenderPacket, WorkspaceError> {
-        let engine = self
-            .documents
-            .get_mut(document_id)
-            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))?;
+        let engine = self.engine_mut_or_err(document_id)?;
         Ok(engine.add_page(page_id, width, height))
     }
 
@@ -168,10 +177,7 @@ impl WorkspaceEngine {
         document_id: &str,
         page_id: &str,
     ) -> Result<RenderPacket, WorkspaceError> {
-        let engine = self
-            .documents
-            .get_mut(document_id)
-            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))?;
+        let engine = self.engine_mut_or_err(document_id)?;
         if engine.document().get_page(page_id).is_none() {
             return Err(WorkspaceError::PageNotFound {
                 document_id: document_id.to_string(),
@@ -205,10 +211,7 @@ impl WorkspaceEngine {
         document_id: &str,
         result: OcrResult,
     ) -> Result<(), WorkspaceError> {
-        let engine = self
-            .documents
-            .get_mut(document_id)
-            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))?;
+        let engine = self.engine_mut_or_err(document_id)?;
         engine.apply_ocr_result(result);
         Ok(())
     }
@@ -218,10 +221,7 @@ impl WorkspaceEngine {
         document_id: &str,
         query: SearchQuery,
     ) -> Result<Vec<SearchResult>, WorkspaceError> {
-        let engine = self
-            .documents
-            .get(document_id)
-            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))?;
+        let engine = self.engine_or_err(document_id)?;
         Ok(engine.search_handwriting_with_query(query))
     }
 
@@ -238,14 +238,7 @@ impl WorkspaceEngine {
                     }),
             );
         }
-        results.sort_by(|left, right| {
-            right
-                .result
-                .score
-                .partial_cmp(&left.result.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| left.document_id.cmp(&right.document_id))
-        });
+        results.sort_by(WorkspaceSearchResult::rank_order);
         results
     }
 
@@ -254,18 +247,12 @@ impl WorkspaceEngine {
         document_id: &str,
         options: PdfExportOptions,
     ) -> Result<Vec<u8>, WorkspaceError> {
-        let engine = self
-            .documents
-            .get(document_id)
-            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))?;
+        let engine = self.engine_or_err(document_id)?;
         Ok(engine.export_pdf(options)?)
     }
 
     pub fn save_document_json(&self, document_id: &str) -> Result<String, WorkspaceError> {
-        let engine = self
-            .documents
-            .get(document_id)
-            .ok_or_else(|| WorkspaceError::DocumentNotFound(document_id.to_string()))?;
+        let engine = self.engine_or_err(document_id)?;
         Ok(engine.save_document_json()?)
     }
 }

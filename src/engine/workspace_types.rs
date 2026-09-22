@@ -34,6 +34,19 @@ pub struct WorkspaceSearchResult {
     pub result: SearchResult,
 }
 
+impl WorkspaceSearchResult {
+    /// Best score first; equal scores by document id, so the order is stable
+    /// across the open-workspace and closed-library halves of a search.
+    pub fn rank_order(left: &Self, right: &Self) -> std::cmp::Ordering {
+        right
+            .result
+            .score
+            .partial_cmp(&left.result.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.document_id.cmp(&right.document_id))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceDocumentInfo {
     pub document_id: String,
@@ -78,6 +91,12 @@ impl fmt::Display for WorkspaceError {
 }
 
 impl std::error::Error for WorkspaceError {}
+
+impl From<WorkspaceError> for String {
+    fn from(error: WorkspaceError) -> Self {
+        error.to_string()
+    }
+}
 
 impl From<serde_json::Error> for WorkspaceError {
     fn from(error: serde_json::Error) -> Self {
