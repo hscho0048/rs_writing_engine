@@ -17,6 +17,13 @@ impl WritingEngine {
         self.revision
     }
 
+    /// The revision of the last render packet. Unchanged revision = no
+    /// packet-producing edit since; the host uses it to hand a preview's
+    /// tessellation back to the live strokes.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn add_page(
         &mut self,
         page_id: impl Into<String>,

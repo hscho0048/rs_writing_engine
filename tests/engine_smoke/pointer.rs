@@ -742,3 +742,22 @@ fn all_frontend_tools_have_testable_engine_behavior() {
         .iter()
         .any(|stroke| stroke.stroke_id == erase_packet.deleted_stroke_ids[0]));
 }
+
+// Host-side preview caching (Tauri library_commands.rs) reads the engine
+// revision and whether a stroke's tessellation is already computed.
+#[test]
+fn revision_and_tessellation_fill_are_observable() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Pen);
+    let before = engine.revision();
+    engine.handle_pointer_event(event(InputEventType::PointerDown, PointerType::Pen, 10.0, 10.0, 1));
+    engine.handle_pointer_event(event(InputEventType::PointerMove, PointerType::Pen, 40.0, 30.0, 2));
+    engine.handle_pointer_event(event(InputEventType::PointerUp, PointerType::Pen, 80.0, 50.0, 3));
+    assert!(engine.revision() > before);
+
+    let page = engine.document().get_page("page_001").unwrap().clone();
+    // A clone starts with an empty cache; rendering fills it.
+    assert!(!page.strokes[0].tessellation.is_filled());
+    writing_engine::RenderPacket::full_page_of(&page, 0);
+    assert!(page.strokes[0].tessellation.is_filled());
+}

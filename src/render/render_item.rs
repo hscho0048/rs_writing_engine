@@ -57,6 +57,11 @@ impl TessellationCache {
         slot.get_or_insert_with(compute).clone()
     }
 
+    /// Whether the tessellated points are already computed.
+    pub fn is_filled(&self) -> bool {
+        self.points.borrow().is_some()
+    }
+
     /// Drop the cached tessellation so the next render recomputes it.
     pub fn invalidate(&self) {
         self.points.borrow_mut().take();
