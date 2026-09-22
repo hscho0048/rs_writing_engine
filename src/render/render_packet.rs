@@ -51,14 +51,9 @@ impl RenderPacket {
 
     pub fn from_stroke(stroke: &Stroke, is_preview: bool, revision: u64) -> Self {
         Self {
-            page_id: stroke.page_id.clone(),
             render_items: vec![RenderItem::from_stroke(stroke, is_preview)],
             dirty_regions: vec![DirtyRegion::new(stroke.bounding_box)],
-            deleted_stroke_ids: Vec::new(),
-            selected_stroke_ids: Vec::new(),
-            full_redraw: false,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(stroke.page_id.clone(), revision)
         }
     }
 
@@ -69,18 +64,13 @@ impl RenderPacket {
         revision: u64,
     ) -> Self {
         Self {
-            page_id: stroke.page_id.clone(),
             render_items: vec![RenderItem::from_stroke_segment(
                 stroke,
                 start_index,
                 is_preview,
             )],
             dirty_regions: vec![DirtyRegion::new(stroke.bounding_box)],
-            deleted_stroke_ids: Vec::new(),
-            selected_stroke_ids: Vec::new(),
-            full_redraw: false,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(stroke.page_id.clone(), revision)
         }
     }
 
@@ -92,7 +82,6 @@ impl RenderPacket {
     ) -> Self {
         let page_id = page_id.into();
         Self {
-            page_id,
             render_items: strokes
                 .iter()
                 .map(|stroke| RenderItem::from_stroke(stroke, is_preview))
@@ -101,28 +90,19 @@ impl RenderPacket {
                 .iter()
                 .map(|stroke| DirtyRegion::new(stroke.bounding_box))
                 .collect(),
-            deleted_stroke_ids: Vec::new(),
-            selected_stroke_ids: Vec::new(),
-            full_redraw: false,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(page_id, revision)
         }
     }
 
     pub fn full_page(page_id: impl Into<String>, strokes: &[Stroke], revision: u64) -> Self {
         let page_id = page_id.into();
         Self {
-            page_id,
             render_items: strokes
                 .iter()
                 .map(|stroke| RenderItem::from_stroke(stroke, false))
                 .collect(),
-            dirty_regions: Vec::new(),
-            deleted_stroke_ids: Vec::new(),
-            selected_stroke_ids: Vec::new(),
             full_redraw: true,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(page_id, revision)
         }
     }
 
@@ -156,14 +136,9 @@ impl RenderPacket {
         revision: u64,
     ) -> Self {
         Self {
-            page_id: page_id.into(),
-            render_items: Vec::new(),
             dirty_regions: dirty_rects.into_iter().map(DirtyRegion::new).collect(),
             deleted_stroke_ids: stroke_ids,
-            selected_stroke_ids: Vec::new(),
-            full_redraw: false,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(page_id, revision)
         }
     }
 
@@ -183,17 +158,13 @@ impl RenderPacket {
         );
 
         Self {
-            page_id: page_id.into(),
             render_items: replacement_strokes
                 .iter()
                 .map(|stroke| RenderItem::from_stroke(stroke, false))
                 .collect(),
             dirty_regions,
             deleted_stroke_ids,
-            selected_stroke_ids: Vec::new(),
-            full_redraw: false,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(page_id, revision)
         }
     }
 
@@ -213,17 +184,13 @@ impl RenderPacket {
         );
 
         Self {
-            page_id: page_id.into(),
             render_items: updated_strokes
                 .iter()
                 .map(|stroke| RenderItem::from_stroke(stroke, false))
                 .collect(),
             dirty_regions,
-            deleted_stroke_ids: Vec::new(),
             selected_stroke_ids,
-            full_redraw: false,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(page_id, revision)
         }
     }
 
@@ -237,14 +204,9 @@ impl RenderPacket {
         revision: u64,
     ) -> Self {
         Self {
-            page_id: page_id.into(),
-            render_items: Vec::new(),
             dirty_regions: dirty_rects.into_iter().map(DirtyRegion::new).collect(),
-            deleted_stroke_ids: Vec::new(),
-            selected_stroke_ids: Vec::new(),
-            full_redraw: false,
-            revision,
             discarded_stroke_ids,
+            ..Self::empty(page_id, revision)
         }
     }
 
@@ -255,14 +217,9 @@ impl RenderPacket {
         revision: u64,
     ) -> Self {
         Self {
-            page_id: page_id.into(),
-            render_items: Vec::new(),
-            dirty_regions: Vec::new(),
             deleted_stroke_ids: deleted_preview_ids,
             selected_stroke_ids,
-            full_redraw: false,
-            revision,
-            discarded_stroke_ids: Vec::new(),
+            ..Self::empty(page_id, revision)
         }
     }
 
