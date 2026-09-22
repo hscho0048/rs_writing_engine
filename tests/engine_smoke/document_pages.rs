@@ -214,6 +214,7 @@ fn legacy_persisted_pdf_text_blocks_do_not_double_index_on_load() {
             confidence: 1.0,
             bbox: Rect::new(0.0, 0.0, 1080.0, 1920.0),
             stroke_ids: Vec::new(),
+            folded: Default::default(),
         },
         HandwritingIndexEntry {
             page_id: "page_001".to_string(),
@@ -222,6 +223,7 @@ fn legacy_persisted_pdf_text_blocks_do_not_double_index_on_load() {
             confidence: 0.9,
             bbox: Rect::new(10.0, 20.0, 200.0, 30.0),
             stroke_ids: vec!["stroke_001".to_string()],
+            folded: Default::default(),
         },
     ];
 
@@ -599,4 +601,47 @@ fn soft_delete_then_restore_preserves_physical_page_order() {
     );
     assert_eq!(position(&engine, "page_002"), Some(1));
     assert!(engine.document().get_page("page_002").is_some());
+}
+
+#[test]
+fn search_index_for_document_matches_the_engines_index() {
+    use writing_engine::search::search_index::SearchQuery;
+    let mut engine = WritingEngine::new("document_s", "Notebook", 720.0, 960.0);
+    engine.apply_ocr_result(OcrResult {
+        page_id: "page_001".to_string(),
+        block_id: "b1".to_string(),
+        text: "Ink İstanbul notes".to_string(),
+        confidence: 0.9,
+        bbox: Rect::new(0.0, 0.0, 10.0, 10.0),
+        stroke_ids: vec![],
+    });
+    let json = engine.save_document_json().unwrap();
+    let mut document: DocumentData = serde_json::from_str(&json).unwrap();
+    document.get_page_mut("page_001").unwrap().pdf_text = Some("printed Ink text".to_string());
+    let reopened = WritingEngine::from_document(document.clone());
+    let standalone = WritingEngine::search_index_for_document(&document);
+    assert_eq!(&standalone, reopened.search_index());
+    for text in ["ink", "INK", "istanbul", "İst", "notes"] {
+        let query = SearchQuery::new(text);
+        assert_eq!(
+            standalone.search(&query),
+            reopened.search_handwriting_with_query(query.clone())
+        );
+    }
+}
+
+#[test]
+fn folded_text_is_not_serialized_and_keeps_char_ranges() {
+    use writing_engine::search::search_index::{SearchIndex, SearchQuery};
+    let json = r#"{"page_id":"p","block_id":"b","text":"AİB ink","confidence":1.0,"bbox":{"x":0.0,"y":0.0,"width":1.0,"height":1.0},"stroke_ids":[]}"#;
+    let entry: HandwritingIndexEntry = serde_json::from_str(json).unwrap();
+    let index = SearchIndex { entries: vec![entry.clone()] };
+    let results = index.search(&SearchQuery::new("ink"));
+    // "AİB ink": İ is one char, so "ink" starts at char 4 — char indices, not bytes.
+    assert_eq!((results[0].match_ranges[0].start, results[0].match_ranges[0].end), (4, 7));
+    // A second query reuses the folded text and answers the same.
+    assert_eq!(index.search(&SearchQuery::new("INK")), results);
+    let back = serde_json::to_string(&index.entries[0]).unwrap();
+    assert!(!back.contains("folded"));
+    assert_eq!(index.entries[0], entry);
 }

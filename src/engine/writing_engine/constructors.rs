@@ -35,14 +35,7 @@ impl WritingEngine {
         document
             .search_blocks
             .retain(|block| block.block_id != PDF_TEXT_BLOCK_ID);
-        let mut search_index = search_index_from_document_pdf_text(&document);
-        // Saved OCR blocks go on top of the PDF-text seeding. They can no longer
-        // collide with it, nor with each other (they are mirrored from an index that
-        // already deduped on (page_id, block_id)), so a plain extend is enough and
-        // keeps opening a document linear in block count.
-        search_index
-            .entries
-            .extend(document.search_blocks.iter().cloned());
+        let search_index = Self::search_index_for_document(&document);
         let current_page_id = document
             .pages
             .first()
@@ -67,6 +60,26 @@ impl WritingEngine {
             hold_snap_ms: 400,
             hold_snap: Default::default(),
         }
+    }
+
+    /// The search index `from_document` builds for `document` — PDF text seeded
+    /// per page, then the saved OCR blocks — without building an engine. Library
+    /// search caches it per closed document.
+    pub fn search_index_for_document(document: &DocumentData) -> SearchIndex {
+        let mut search_index = search_index_from_document_pdf_text(document);
+        // Saved OCR blocks go on top of the PDF-text seeding. They can no longer
+        // collide with it, nor with each other (they are mirrored from an index that
+        // already deduped on (page_id, block_id)), so a plain extend is enough and
+        // keeps opening a document linear in block count. Legacy `pdf_text` blocks
+        // are skipped here as `from_document` drops them before this runs.
+        search_index.entries.extend(
+            document
+                .search_blocks
+                .iter()
+                .filter(|block| block.block_id != PDF_TEXT_BLOCK_ID)
+                .cloned(),
+        );
+        search_index
     }
 
     pub fn document(&self) -> &DocumentData {

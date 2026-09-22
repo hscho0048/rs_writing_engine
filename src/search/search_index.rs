@@ -66,14 +66,17 @@ impl SearchIndex {
         self.entries.retain(|entry| {
             !(entry.page_id == result.page_id && entry.block_id == result.block_id)
         });
-        self.entries.push(HandwritingIndexEntry {
+        let entry = HandwritingIndexEntry {
             page_id: result.page_id,
             block_id: result.block_id,
             text: result.text,
             confidence: result.confidence,
             bbox: result.bbox,
             stroke_ids: result.stroke_ids,
-        });
+            folded: FoldedText::default(),
+        };
+        entry.folded.get(&entry.text);
+        self.entries.push(entry);
     }
 
     pub fn apply_ocr_results(&mut self, results: impl IntoIterator<Item = OcrResult>) {
@@ -109,12 +112,12 @@ impl SearchIndex {
                     .is_none_or(|min_confidence| entry.confidence >= min_confidence)
             })
             .filter_map(|entry| {
-                let comparison_text = if query.case_sensitive {
-                    entry.text.clone()
+                let comparison_text: &str = if query.case_sensitive {
+                    &entry.text
                 } else {
-                    fold_case(&entry.text)
+                    entry.folded.get(&entry.text)
                 };
-                let ranges = find_match_ranges(&comparison_text, &comparison_needle);
+                let ranges = find_match_ranges(comparison_text, &comparison_needle);
                 if ranges.is_empty() {
                     return None;
                 }
@@ -161,6 +164,24 @@ fn fold_case(text: &str) -> String {
     text.chars()
         .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
         .collect()
+}
+
+/// `fold_case(text)` computed once per index entry — when it is indexed, or on
+/// the first search for entries loaded from disk — instead of once per entry per
+/// query. Derived data: never serialized, ignored by equality, copied by clone.
+#[derive(Clone, Debug, Default)]
+pub struct FoldedText(std::sync::OnceLock<String>);
+
+impl FoldedText {
+    pub fn get(&self, text: &str) -> &str {
+        self.0.get_or_init(|| fold_case(text))
+    }
+}
+
+impl PartialEq for FoldedText {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 fn find_match_ranges(text: &str, needle: &str) -> Vec<TextMatchRange> {
