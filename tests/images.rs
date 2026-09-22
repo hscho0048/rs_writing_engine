@@ -390,3 +390,15 @@ fn select_items_selects_an_image_by_id_and_drops_unknown_ids() {
     let cleared = engine.select_items(PAGE, &[]);
     assert!(cleared.selected_stroke_ids.is_empty());
 }
+
+#[test]
+fn saved_document_json_is_compact() {
+    let mut engine = engine();
+    draw(&mut engine, &[(10.0, 10.0), (50.0, 50.0), (90.0, 20.0)]);
+    let json = engine.save_document_json().unwrap();
+    // Compact serde_json: no pretty-print newlines or "key": value spacing.
+    assert!(!json.contains('\n'), "document JSON must be compact");
+    assert!(!json.contains("\": "), "document JSON must be compact");
+    let reloaded = from_json(&json).unwrap();
+    assert_eq!(writing_engine::storage::serializer::to_json(&reloaded).unwrap(), json);
+}
