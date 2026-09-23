@@ -30,6 +30,9 @@ pub struct HoldSnap {
     pub anchor_ts: u64,
     pub snapped: Option<Vec<StrokePoint>>,
     pub shown: bool,
+    /// A fit was attempted at this anchor. Cleared on re-anchor, so a resting
+    /// pen costs one fit (three models, O(n) each) instead of one per sample.
+    pub tried: bool,
 }
 
 impl HoldSnap {
@@ -48,9 +51,9 @@ impl HoldSnap {
             self.anchor = at;
             self.anchor_ts = ts;
             self.snapped = None;
-        } else if self.snapped.is_none() && ts.saturating_sub(self.anchor_ts) >= hold_ms {
-            // ponytail: a failed fit is retried on every still sample (O(n) each);
-            // add a "tried" flag if long strokes make that measurable.
+            self.tried = false;
+        } else if !self.tried && ts.saturating_sub(self.anchor_ts) >= hold_ms {
+            self.tried = true;
             self.snapped = snap_shape_points(stroke, ts);
         }
     }
@@ -100,6 +103,37 @@ mod tests {
         hold.track(Point::new(76.5, 0.5), 499, 400, &stroke);
         assert!(hold.snapped.is_none());
         hold.track(Point::new(76.5, 0.5), 500, 400, &stroke);
+        assert_eq!(hold.snapped.as_ref().map(Vec::len), Some(2));
+    }
+
+    /// A 1500-point scrawl no fitter accepts (the hot-path bench's stroke).
+    fn unfittable() -> Vec<StrokePoint> {
+        (0..1500)
+            .map(|i| {
+                let t = i as f32 * 0.02;
+                StrokePoint::new(300.0 + t.sin() * 80.0 + t * 3.0, 300.0 + (t * 1.7).cos() * 60.0, i as u64 * 4)
+            })
+            .collect()
+    }
+
+    // W8: a resting pen fits once. A failed fit is not retried until the pen
+    // moves (re-anchors) — the stroke it would retry on has only gained points
+    // within HOLD_STILL_RADIUS of the anchor.
+    #[test]
+    fn a_failed_fit_is_not_retried_while_the_pen_rests_but_is_after_it_moves() {
+        let scrawl = unfittable();
+        let end = Point::new(scrawl[1499].x, scrawl[1499].y);
+        let mut hold = HoldSnap::new(end, 0);
+        hold.track(end, 400, 400, &scrawl);
+        assert!(hold.tried && hold.snapped.is_none());
+        // A fittable stroke now, but the pen has not moved: no re-fit.
+        hold.track(end, 800, 400, &line(20));
+        assert!(hold.snapped.is_none());
+        // Moving re-anchors and clears `tried`; resting again fits.
+        let moved = Point::new(76.0, 0.0);
+        hold.track(moved, 900, 400, &line(20));
+        assert!(!hold.tried && hold.snapped.is_none());
+        hold.track(moved, 1_300, 400, &line(20));
         assert_eq!(hold.snapped.as_ref().map(Vec::len), Some(2));
     }
 
