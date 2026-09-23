@@ -1,4 +1,3 @@
-use super::constructors::PDF_TEXT_BLOCK_ID;
 use super::{ActiveStroke, WritingEngine};
 use crate::eraser::scribble::{is_scribble, scribble_targets};
 use crate::geometry::{clamp_coordinate, clamp_dimension, Point};
@@ -7,8 +6,6 @@ use crate::input::touch_blocker::{InputDisposition, TouchBlocker};
 use crate::pdf::pdf_export_model::PdfExportOptions;
 use crate::pdf::pdf_writer::{export_document_to_pdf, PdfExportError};
 use crate::render::render_packet::RenderPacket;
-use crate::search::ocr_result::OcrResult;
-use crate::search::search_index::{SearchIndex, SearchQuery, SearchResult};
 use crate::shape::hold_snap::HoldSnap;
 use crate::storage::{deserializer, serializer};
 use crate::stroke::stroke_builder::StrokeBuilder;
@@ -217,48 +214,6 @@ impl WritingEngine {
     pub fn load_document_json(json: &str) -> Result<Self, serde_json::Error> {
         let document = deserializer::from_json(json)?;
         Ok(Self::from_document(document))
-    }
-
-    pub fn apply_ocr_result(&mut self, result: OcrResult) {
-        self.search_index.apply_ocr_result(result);
-        self.mirror_search_index_into_document();
-    }
-
-    pub fn apply_ocr_results(&mut self, results: impl IntoIterator<Item = OcrResult>) {
-        self.search_index.apply_ocr_results(results);
-        self.mirror_search_index_into_document();
-    }
-
-    /// The saved document is the only thing that reaches disk, so every OCR write
-    /// mirrors the live index into it. Done here rather than at save time so the
-    /// document is always the current truth, whoever serializes it.
-    fn mirror_search_index_into_document(&mut self) {
-        // `pdf_text` entries are re-derived from `page.pdf_text` on every load, so
-        // persisting them would store the PDF text twice and let the stale copy
-        // shadow a later edit to the page's own text.
-        self.current_document.search_blocks = self
-            .search_index
-            .entries
-            .iter()
-            .filter(|entry| entry.block_id != PDF_TEXT_BLOCK_ID)
-            .cloned()
-            .collect();
-    }
-
-    pub fn search_handwriting(&self, text: &str) -> Vec<SearchResult> {
-        self.search_index.search_text(text)
-    }
-
-    pub fn search_handwriting_with_query(&self, query: SearchQuery) -> Vec<SearchResult> {
-        self.search_index.search(&query)
-    }
-
-    pub fn search_index(&self) -> &SearchIndex {
-        &self.search_index
-    }
-
-    pub fn search_index_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(&self.search_index)
     }
 
     pub fn export_pdf(&self, options: PdfExportOptions) -> Result<Vec<u8>, PdfExportError> {
