@@ -49,7 +49,62 @@ pub fn import_pdf_document(
     );
     // Per-page VISUAL geometry: (width, height) already rotation-swapped so they match
     // pdf.js getViewport and the on-screen page box, plus the raw rotation for export.
-    let mut geometry = detect_page_geometry(pdf_bytes, fallback);
+    let geometry = detect_page_geometry(pdf_bytes, fallback);
+    build_document(options, fallback, geometry)
+}
+
+/// One page's raw `/MediaBox` size and effective `/Rotate`, as a host with a
+/// real PDF parser reads them off the page tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PdfPageGeometry {
+    pub width: f32,
+    pub height: f32,
+    pub rotation: f32,
+}
+
+/// `import_pdf_document` with the page list supplied by the host instead of the
+/// byte scan below. The scan cannot see page dictionaries inside compressed
+/// object streams (common in OCR'd or re-saved PDFs), where it found no pages and
+/// imported a single fallback page.
+pub fn import_pdf_document_with_pages(
+    pdf_bytes: &[u8],
+    options: PdfImportOptions,
+    pages: Vec<PdfPageGeometry>,
+) -> Result<DocumentData, PdfImportError> {
+    if pdf_bytes.is_empty() {
+        return Err(PdfImportError::EmptyInput);
+    }
+    if !pdf_bytes.starts_with(b"%PDF-") {
+        return Err(PdfImportError::NotPdf);
+    }
+    let fallback = (
+        options.default_width.max(1.0),
+        options.default_height.max(1.0),
+    );
+    let geometry = pages
+        .into_iter()
+        .map(|page| visual_geometry(page.width, page.height, page.rotation))
+        .collect();
+    build_document(options, fallback, geometry)
+}
+
+/// Rotation normalized to 0/90/180/270; on 90/270 width/height are swapped so
+/// the stored dims are the displayed (viewport) dims.
+fn visual_geometry(media_width: f32, media_height: f32, rotation: f32) -> (f32, f32, f32) {
+    let rotation = ((rotation.round() as i32 % 360 + 360) % 360) as f32;
+    let (width, height) = if rotation as i32 == 90 || rotation as i32 == 270 {
+        (media_height, media_width)
+    } else {
+        (media_width, media_height)
+    };
+    (width.max(1.0), height.max(1.0), rotation)
+}
+
+fn build_document(
+    options: PdfImportOptions,
+    fallback: (f32, f32),
+    mut geometry: Vec<(f32, f32, f32)>,
+) -> Result<DocumentData, PdfImportError> {
     if geometry.is_empty() {
         geometry.push((fallback.0, fallback.1, 0.0));
     }
@@ -79,6 +134,42 @@ pub fn import_pdf_document(
     }
 
     Ok(document)
+}
+
+#[cfg(test)]
+mod host_pages_tests {
+    use super::{import_pdf_document_with_pages, PdfImportOptions, PdfPageGeometry};
+
+    #[test]
+    fn host_supplied_pages_replace_the_byte_scan() {
+        // No `/Type /Page` marker anywhere: the scan would import one fallback page.
+        let bytes = b"%PDF-1.5\n(pages live in an object stream)\n%%EOF".to_vec();
+        let options = PdfImportOptions {
+            document_id: "document_1".to_string(),
+            title: "t".to_string(),
+            source_pdf_id: "pdf_1".to_string(),
+            created_at: 1,
+            default_width: 720.0,
+            default_height: 960.0,
+        };
+        let pages = vec![
+            PdfPageGeometry { width: 612.0, height: 792.0, rotation: 0.0 },
+            PdfPageGeometry { width: 612.0, height: 792.0, rotation: 90.0 },
+            PdfPageGeometry { width: 200.0, height: 300.0, rotation: -90.0 },
+        ];
+        let document = import_pdf_document_with_pages(&bytes, options.clone(), pages).unwrap();
+        let dims: Vec<(f32, f32, f32)> = document
+            .pages
+            .iter()
+            .map(|page| (page.width, page.height, page.rotation))
+            .collect();
+        assert_eq!(
+            dims,
+            vec![(612.0, 792.0, 0.0), (792.0, 612.0, 90.0), (300.0, 200.0, 270.0)]
+        );
+        assert_eq!(document.pages[2].background.as_deref(), Some("pdf://pdf_1#page=3"));
+        assert_eq!(super::import_pdf_document(&bytes, options).unwrap().pages.len(), 1);
+    }
 }
 
 /// Per-page (visual_width, visual_height, rotation_degrees), one entry per `/Type
