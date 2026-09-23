@@ -1,13 +1,15 @@
 use std::fmt;
 
-use crate::geometry::Rect;
 use crate::search::handwriting_index::HandwritingIndexEntry;
 use crate::storage::document_data::DocumentData;
 use crate::storage::page_data::PageData;
 use crate::stroke::stroke::Stroke;
 use crate::tool::tool_type::ToolType;
 
-use super::pdf_annotation::{AnnotationData, AnnotationType};
+use super::annotations::{
+    add_annotation_objects, annotation_refs, append_annotation_overlay, append_invisible_text,
+};
+use super::page_template::append_template;
 use super::pdf_builder::PdfBuilder;
 use super::pdf_export_model::PdfExportOptions;
 
@@ -189,78 +191,6 @@ fn append_background(content: &mut String, page: &PageData) {
     ));
 }
 
-/// Draw the frontend page template (grid / lined / eng) as faint vector lines,
-/// mirroring `paintAiCapturePageBackground` so a PDF export of a plain note keeps
-/// its ruling instead of coming out with strokes on blank white. PDF space is
-/// y-up (origin bottom-left), so top-anchored rules are flipped via `page.height`.
-/// Unknown ids (including a PDF-backed doc's `pdf`) draw nothing.
-fn append_template(content: &mut String, page: &PageData, template: &str) {
-    let (w, h) = (page.width, page.height);
-    match template {
-        "grid" | "dark" | "eng" => {
-            content.push_str("q\n0.82 0.85 0.88 RG\n0.5 w\n");
-            let mut x = 0.0_f32;
-            while x <= w {
-                content.push_str(&format!(
-                    "{} 0 m {} {} l S\n",
-                    pdf_number(x),
-                    pdf_number(x),
-                    pdf_number(h)
-                ));
-                x += 20.0;
-            }
-            let mut y = 0.0_f32;
-            while y <= h {
-                content.push_str(&format!(
-                    "0 {} m {} {} l S\n",
-                    pdf_number(y),
-                    pdf_number(w),
-                    pdf_number(y)
-                ));
-                y += 20.0;
-            }
-            content.push_str("Q\n");
-        }
-        "lined" => {
-            content.push_str("q\n0.85 0.87 0.9 RG\n0.5 w\n");
-            let mut top = 44.0_f32;
-            while top <= h {
-                let y = h - top;
-                content.push_str(&format!(
-                    "{} {} m {} {} l S\n",
-                    pdf_number(44.0),
-                    pdf_number(y),
-                    pdf_number(w),
-                    pdf_number(y)
-                ));
-                top += 28.0;
-            }
-            content.push_str("Q\n");
-            content.push_str(&format!(
-                "q\n0.9 0.62 0.62 RG\n0.5 w\n{} 0 m {} {} l S\nQ\n",
-                pdf_number(52.0),
-                pdf_number(52.0),
-                pdf_number(h)
-            ));
-        }
-        _ => {}
-    }
-    if template == "eng" {
-        let bottom = h * 0.04;
-        content.push_str(&format!(
-            "q\n0.5 0.65 0.85 RG\n0.9 w\n{} {} m {} {} l S\n{} {} m {} {} l S\nQ\n",
-            pdf_number(44.0),
-            pdf_number(bottom),
-            pdf_number(44.0),
-            pdf_number(h * 0.97),
-            pdf_number(44.0),
-            pdf_number(bottom),
-            pdf_number(w * 0.97),
-            pdf_number(bottom)
-        ));
-    }
-}
-
 fn append_stroke(
     content: &mut String,
     page: &PageData,
@@ -320,137 +250,15 @@ fn append_stroke(
     content.push_str("S\nQ\n");
 }
 
-fn append_annotation_overlay(content: &mut String, page: &PageData, annotation: &AnnotationData) {
-    let (red, green, blue) = parse_rgb(&annotation.style.color).unwrap_or((1.0, 0.85, 0.0));
-    let rect = annotation.target_rect;
-    let (x, y) = page_point_to_pdf(rect.x, rect.y + rect.height, page.height);
-    let opacity_state = if matches!(
-        annotation.annotation_type,
-        AnnotationType::Highlight | AnnotationType::Underline | AnnotationType::Squiggly
-    ) {
-        "/GSHighlight"
-    } else {
-        "/GSTranslucent"
-    };
-
-    content.push_str(&format!(
-        "q\n{opacity_state} gs\n{} {} {} RG\n{} w\n{} {} {} {} re\nS\nQ\n",
-        pdf_number(red),
-        pdf_number(green),
-        pdf_number(blue),
-        pdf_number(annotation.style.width.max(1.0)),
-        pdf_number(x),
-        pdf_number(y),
-        pdf_number(rect.width),
-        pdf_number(rect.height)
-    ));
-}
-
-fn append_invisible_text(content: &mut String, page: &PageData, entry: &HandwritingIndexEntry) {
-    if entry.text.trim().is_empty() {
-        return;
-    }
-
-    let rect = entry.bbox;
-    let (x, y) = page_point_to_pdf(rect.x, rect.y + rect.height, page.height);
-    let font_size = rect.height.clamp(6.0, 72.0);
-    content.push_str(&format!(
-        "BT\n/F1 {} Tf\n3 Tr\n1 0 0 1 {} {} Tm\n{} Tj\nET\n",
-        pdf_number(font_size),
-        pdf_number(x),
-        pdf_number(y),
-        pdf_text_string(&entry.text)
-    ));
-}
-
-fn add_annotation_objects(builder: &mut PdfBuilder, page: &PageData) -> Vec<usize> {
-    page.annotations
-        .iter()
-        .map(|annotation| builder.add_object(build_annotation_object(page, annotation)))
-        .collect()
-}
-
-fn build_annotation_object(page: &PageData, annotation: &AnnotationData) -> String {
-    let rect = pdf_rect(annotation.target_rect, page.height);
-    let contents = annotation.content.as_deref().unwrap_or("");
-    let (red, green, blue) = parse_rgb(&annotation.style.color).unwrap_or((1.0, 0.85, 0.0));
-
-    match annotation.annotation_type {
-        AnnotationType::FreeText => format!(
-            "<< /Type /Annot /Subtype /FreeText /Rect {rect} /Contents {} /C [{} {} {}] /F 4 >>\n",
-            pdf_text_string(contents),
-            pdf_number(red),
-            pdf_number(green),
-            pdf_number(blue)
-        ),
-        AnnotationType::Highlight | AnnotationType::Underline | AnnotationType::Squiggly => {
-            let quad_points = pdf_quad_points(annotation.target_rect, page.height);
-            format!(
-                "<< /Type /Annot /Subtype /Highlight /Rect {rect} /QuadPoints {quad_points} /Contents {} /C [{} {} {}] /F 4 >>\n",
-                pdf_text_string(contents),
-                pdf_number(red),
-                pdf_number(green),
-                pdf_number(blue)
-            )
-        }
-        _ => format!(
-            "<< /Type /Annot /Subtype /Text /Rect {rect} /Contents {} /F 4 >>\n",
-            pdf_text_string(contents)
-        ),
-    }
-}
-
-fn annotation_refs(annotation_ids: &[usize]) -> String {
-    if annotation_ids.is_empty() {
-        return String::new();
-    }
-
-    let refs = annotation_ids
-        .iter()
-        .map(|id| format!("{id} 0 R"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!(" /Annots [{refs}]")
-}
-
 fn page_resources() -> &'static str {
     "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /ExtGState << /GSNormal << /Type /ExtGState /CA 1 /ca 1 >> /GSTranslucent << /Type /ExtGState /CA 0.7 /ca 0.7 >> /GSHighlight << /Type /ExtGState /CA 0.45 /ca 0.45 /BM /Multiply >> >> >>"
 }
 
-fn pdf_rect(rect: Rect, page_height: f32) -> String {
-    let (x1, y1) = page_point_to_pdf(rect.x, rect.y + rect.height, page_height);
-    let (x2, y2) = page_point_to_pdf(rect.x + rect.width, rect.y, page_height);
-    format!(
-        "[{} {} {} {}]",
-        pdf_number(x1),
-        pdf_number(y1),
-        pdf_number(x2),
-        pdf_number(y2)
-    )
-}
-
-fn pdf_quad_points(rect: Rect, page_height: f32) -> String {
-    let (x1, y_top) = page_point_to_pdf(rect.x, rect.y, page_height);
-    let (x2, _) = page_point_to_pdf(rect.x + rect.width, rect.y, page_height);
-    let (_, y_bottom) = page_point_to_pdf(rect.x, rect.y + rect.height, page_height);
-    format!(
-        "[{} {} {} {} {} {} {} {}]",
-        pdf_number(x1),
-        pdf_number(y_top),
-        pdf_number(x2),
-        pdf_number(y_top),
-        pdf_number(x1),
-        pdf_number(y_bottom),
-        pdf_number(x2),
-        pdf_number(y_bottom)
-    )
-}
-
-fn page_point_to_pdf(x: f32, y: f32, page_height: f32) -> (f32, f32) {
+pub(super) fn page_point_to_pdf(x: f32, y: f32, page_height: f32) -> (f32, f32) {
     (x, page_height - y)
 }
 
-fn parse_rgb(color: &str) -> Option<(f32, f32, f32)> {
+pub(super) fn parse_rgb(color: &str) -> Option<(f32, f32, f32)> {
     let hex = color.strip_prefix('#')?;
     // `len()` is a byte count; require ASCII so the byte slices below always land
     // on char boundaries. A multibyte char (e.g. 'é') would pass the length check
@@ -464,7 +272,7 @@ fn parse_rgb(color: &str) -> Option<(f32, f32, f32)> {
     Some((red, green, blue))
 }
 
-fn pdf_number(value: f32) -> String {
+pub(super) fn pdf_number(value: f32) -> String {
     if value.fract().abs() < 0.001 {
         format!("{value:.0}")
     } else {
@@ -472,7 +280,7 @@ fn pdf_number(value: f32) -> String {
     }
 }
 
-fn pdf_text_string(text: &str) -> String {
+pub(super) fn pdf_text_string(text: &str) -> String {
     let mut output = String::from("<FEFF");
     for unit in text.encode_utf16() {
         output.push_str(&format!("{unit:04X}"));
