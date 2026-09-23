@@ -198,3 +198,27 @@ fn commit_then_query_500() {
         .collect();
     report("commit_then_query_500 (per write+tap cycle)", samples);
 }
+
+/// The pen hot path itself: 200 strokes of 30 events each on an empty page —
+/// per-event dispatch, latch and preview, no page scans.
+#[test]
+#[ignore]
+fn pen_events_6000() {
+    let samples = (0..RUNS)
+        .map(|_| {
+            let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+            engine.set_tool(ToolType::Pen);
+            let mut ts = 1;
+            let start = Instant::now();
+            for stroke in 0..200u64 {
+                let y = 40.0 + (stroke % 25) as f32 * 70.0;
+                for i in 0..30u64 {
+                    engine.handle_pointer_event(event(kind_at(i, 29), 1, 20.0 + i as f32 * 3.0, y, ts));
+                    ts += 4;
+                }
+            }
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    report("pen_events_6000 (200 strokes x 30 events)", samples);
+}

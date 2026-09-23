@@ -79,15 +79,18 @@ impl WritingEngine {
     /// [`ActiveStroke`] for why. Events arriving with no stroke in flight (a
     /// stray move, a hover) resolve per event, which is what every event did
     /// before the latch existed.
-    fn latch_stroke_tool(&mut self, event: &InputEvent) -> ActiveStroke {
+    ///
+    /// Returns the tool by value plus whether it is a latch the caller must put
+    /// back into `active_stroke` afterwards: an in-flight stroke's latch is
+    /// taken out and returned, not cloned per event — only pen-down builds
+    /// one (the one clone per stroke).
+    fn take_stroke_tool(&mut self, event: &InputEvent) -> (ActiveStroke, bool) {
         if matches!(event.event_type, InputEventType::PointerDown) {
-            let starting = self.stroke_tool_at_start(event);
-            self.active_stroke = Some(starting.clone());
-            return starting;
+            return (self.stroke_tool_at_start(event), true);
         }
-        match &self.active_stroke {
-            Some(active) => active.clone(),
-            None => self.stroke_tool_at_start(event),
+        match self.active_stroke.take() {
+            Some(active) => (active, true),
+            None => (self.stroke_tool_at_start(event), false),
         }
     }
 
@@ -139,19 +142,22 @@ impl WritingEngine {
         // `event.temporary_tool_type` is a different field and still decides the
         // tool — but only at pen-down, like every other tool source. Once a
         // stroke is in flight the tool it started with owns it to the end
-        // (`latch_stroke_tool`), so neither a barrel button pressed mid-stroke
+        // (`take_stroke_tool`), so neither a barrel button pressed mid-stroke
         // nor a `set_tool` from the host can re-route a stroke already being
         // drawn. The canonical pair is restored below, so a host push during a
         // stroke lands on the next one.
-        let canonical_tool = self.current_tool.clone();
-        let canonical_style = self.current_style.clone();
-        let active = self.latch_stroke_tool(&event);
-        self.current_tool = active.tool;
-        self.current_style = active.style;
+        //
+        // Swapped, not cloned: the latched pair trades places with the
+        // canonical one for the dispatch and trades back after it. The handlers
+        // never write `current_tool`/`current_style` (only `set_tool`/`set_style`
+        // do), so the swap back restores both exactly.
+        let (mut active, latched) = self.take_stroke_tool(&event);
+        std::mem::swap(&mut self.current_tool, &mut active.tool);
+        std::mem::swap(&mut self.current_style, &mut active.style);
         // The eraser handler reads this off the event, so the latched value is
         // written back onto it rather than threaded through a second argument.
         let mut event = event;
-        event.eraser_mode = active.eraser_mode;
+        event.eraser_mode = active.eraser_mode.clone();
         let ends_stroke = matches!(
             event.event_type,
             InputEventType::PointerUp | InputEventType::PointerCancel | InputEventType::PointerLeave
@@ -172,11 +178,13 @@ impl WritingEngine {
             _ => self.empty_current_page_packet(),
         };
 
+        std::mem::swap(&mut self.current_tool, &mut active.tool);
+        std::mem::swap(&mut self.current_style, &mut active.style);
         if ends_stroke {
             self.active_stroke = None;
+        } else if latched {
+            self.active_stroke = Some(active);
         }
-        self.current_tool = canonical_tool;
-        self.current_style = canonical_style;
 
         packet
     }
