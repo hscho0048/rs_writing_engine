@@ -28,7 +28,7 @@ pub(super) struct Sample {
 
 // --- resampling -------------------------------------------------------------
 
-/// Arc-length resample at `spacing` (render-strokes.js `forEachStrokeSample` +
+/// Arc-length resample at `spacing` (render-ribbon.js `forEachStrokeSample` +
 /// `collectStrokeSamples`, always from scratch — the wet-preview resume path has
 /// no committed-side equivalent).
 pub(super) fn collect_stroke_samples(points: &[InkPoint], spacing: f64) -> Vec<Sample> {
@@ -97,7 +97,7 @@ pub(super) fn ribbon_spacing(base: f64, length: f64) -> f64 {
 
 // --- smoothing --------------------------------------------------------------
 
-/// One low-pass pass with the endpoints pinned (render-strokes.js
+/// One low-pass pass with the endpoints pinned (render-ribbon.js
 /// `smoothValues`). Reads the input array throughout, like `Array#map` does.
 pub(super) fn smooth_values(values: &[f64]) -> Vec<f64> {
     if values.len() < 3 {

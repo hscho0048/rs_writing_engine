@@ -7,7 +7,7 @@
 //! geometry and appearance parameters, not to paint, and the Tauri build must
 //! not grow a rasterizer it never calls.
 //!
-//! It is a port of `frontend/screens/render/render-strokes.js` `drawItemSource`
+//! It is a port of `frontend/screens/render/render-painters.js` `drawItemSource`
 //! — the function the real host's committed-ink bitmap bake and its direct
 //! canvas path both go through — branch for branch, in the same order:
 //!

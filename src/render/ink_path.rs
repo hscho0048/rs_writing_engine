@@ -3,7 +3,7 @@
 //! v2-2a. Until now the engine emitted `render_points` (a centreline plus a
 //! per-point width) and the frontend turned that into geometry — resampling,
 //! Chaikin smoothing, width low-passing, tapering and quad-union ribbon building
-//! all lived in `screens/render/render-strokes.js`. That split meant the engine
+//! all lived in `screens/render/render-strokes.js` (since split; the builders are in `render-ribbon.js`). That split meant the engine
 //! could not say what a stroke looks like, only where it went, so every host
 //! embedding it had to reimplement the same 400 lines to get the same ink.
 //!
@@ -36,12 +36,12 @@ use super::ink_samples::{
     smooth_width_series, Sample,
 };
 
-/// Nib direction for the fountain pen, `-PI / 4.8` (render-strokes.js
+/// Nib direction for the fountain pen, `-PI / 4.8` (render-ribbon.js
 /// `FOUNTAIN_NIB_ANGLE`).
 pub const FOUNTAIN_NIB_ANGLE: f64 = -std::f64::consts::PI / 4.8;
 
 /// Pencil edge feather: three nested ribbons whose alphas accumulate to a
-/// stepped ramp across the outer 40% of the half-width (render-strokes.js
+/// stepped ramp across the outer 40% of the half-width (render-ribbon.js
 /// `PENCIL_FEATHER_LAYERS`).
 pub const PENCIL_FEATHER_LAYERS: [(f64, f64); 3] = [(1.00, 1.0 / 3.0), (0.80, 0.5), (0.60, 1.0)];
 
