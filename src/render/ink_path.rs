@@ -31,6 +31,10 @@ use crate::render::render_item::RenderPoint;
 use crate::tool::tool_type::ToolType;
 
 use super::js_number::{js_hypot, js_number_to_string, round2};
+use super::ink_samples::{
+    chaikin_smooth, collect_stroke_samples, path_length, ribbon_spacing, smooth_values,
+    smooth_width_series, Sample,
+};
 
 /// Nib direction for the fountain pen, `-PI / 4.8` (render-strokes.js
 /// `FOUNTAIN_NIB_ANGLE`).
@@ -42,16 +46,6 @@ pub const FOUNTAIN_NIB_ANGLE: f64 = -std::f64::consts::PI / 4.8;
 pub const PENCIL_FEATHER_LAYERS: [(f64, f64); 3] = [(1.00, 1.0 / 3.0), (0.80, 0.5), (0.60, 1.0)];
 
 const JOIN_ANGLE_COS_THRESHOLD: f64 = 0.995;
-
-/// Hard ceiling on resampled centreline samples, as a backstop rather than a
-/// shaping parameter: every builder already bounds its own sample count
-/// (`ribbon_spacing`, `FOUNTAIN_MAX_SAMPLES`), and no fixture comes within two
-/// orders of magnitude of this. It exists because `collect_stroke_samples`
-/// walks a segment in fixed steps, so any arithmetic that leaves `spacing`
-/// non-advancing — zero, or a segment end that a finite step never reaches —
-/// turns the loop into a freeze of the whole host under its engine mutex. With
-/// the cap, the same arithmetic hole degrades into an ugly stroke instead.
-const MAX_RESAMPLE_SAMPLES: usize = 65_536;
 
 /// Sample ceiling for the fountain nib ribbon.
 ///
@@ -85,17 +79,6 @@ impl From<&RenderPoint> for InkPoint {
     }
 }
 
-/// A resampled centreline sample. `angle` is the segment direction recorded at
-/// resample time; Chaikin drops it for the points it interpolates, so only the
-/// two endpoints keep one — exactly the JS behaviour the cusp fallback relies on.
-#[derive(Clone, Copy, Debug)]
-struct Sample {
-    x: f64,
-    y: f64,
-    width: f64,
-    angle: Option<f64>,
-}
-
 /// The two filled paths a variable-width ribbon needs: the quad union and the
 /// join/cap discs. They stay separate because each is filled with nonzero
 /// winding, and merging them would let disc and quad windings interact.
@@ -124,136 +107,6 @@ fn coord(value: f64) -> String {
 
 fn corner(x: f64, y: f64) -> String {
     format!("{},{}", coord(x), coord(y))
-}
-
-// --- resampling -------------------------------------------------------------
-
-/// Arc-length resample at `spacing` (render-strokes.js `forEachStrokeSample` +
-/// `collectStrokeSamples`, always from scratch — the wet-preview resume path has
-/// no committed-side equivalent).
-fn collect_stroke_samples(points: &[InkPoint], spacing: f64) -> Vec<Sample> {
-    if points.len() == 1 {
-        return vec![Sample {
-            x: points[0].x,
-            y: points[0].y,
-            width: points[0].width,
-            angle: Some(0.0),
-        }];
-    }
-
-    let mut samples = Vec::new();
-    let mut travelled = 0.0_f64;
-    let mut next_sample_at = 0.0_f64;
-    for index in 1..points.len() {
-        let previous = points[index - 1];
-        let point = points[index];
-        let dx = point.x - previous.x;
-        let dy = point.y - previous.y;
-        let distance = js_hypot(dx, dy);
-        if distance <= 0.001 {
-            continue;
-        }
-
-        let segment_start = travelled;
-        let segment_end = travelled + distance;
-        let angle = dy.atan2(dx);
-        while next_sample_at <= segment_end {
-            // Backstop, not a shaping rule: see MAX_RESAMPLE_SAMPLES.
-            if samples.len() >= MAX_RESAMPLE_SAMPLES {
-                return samples;
-            }
-            if next_sample_at >= segment_start {
-                let t = (next_sample_at - segment_start) / distance;
-                samples.push(Sample {
-                    x: previous.x + dx * t,
-                    y: previous.y + dy * t,
-                    width: previous.width + (point.width - previous.width) * t,
-                    angle: Some(angle),
-                });
-            }
-            next_sample_at += spacing;
-        }
-        travelled = segment_end;
-    }
-    samples
-}
-
-fn path_length(points: &[InkPoint]) -> f64 {
-    let mut length = 0.0;
-    for index in 1..points.len() {
-        length += js_hypot(
-            points[index].x - points[index - 1].x,
-            points[index].y - points[index - 1].y,
-        );
-    }
-    length
-}
-
-/// Commit-grade sampling step: fine detail on short strokes, bounded sample
-/// count on long ones.
-fn ribbon_spacing(base: f64, length: f64) -> f64 {
-    (base * 0.3).max(length / 110.0)
-}
-
-// --- smoothing --------------------------------------------------------------
-
-/// One low-pass pass with the endpoints pinned (render-strokes.js
-/// `smoothValues`). Reads the input array throughout, like `Array#map` does.
-fn smooth_values(values: &[f64]) -> Vec<f64> {
-    if values.len() < 3 {
-        return values.to_vec();
-    }
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            if index == 0 || index == values.len() - 1 {
-                *value
-            } else {
-                values[index - 1] * 0.18 + value * 0.64 + values[index + 1] * 0.18
-            }
-        })
-        .collect()
-}
-
-fn smooth_width_series(values: Vec<f64>, passes: usize) -> Vec<f64> {
-    let mut out = values;
-    for _ in 0..passes {
-        out = smooth_values(&out);
-    }
-    out
-}
-
-/// Chaikin corner-cutting, carrying width along each cut. The interpolated
-/// points have no `angle`; the two originals keep theirs.
-fn chaikin_smooth(points: Vec<Sample>, iterations: usize) -> Vec<Sample> {
-    let mut current = points;
-    for _ in 0..iterations {
-        if current.len() < 3 {
-            break;
-        }
-        let mut next = Vec::with_capacity(current.len() * 2);
-        next.push(current[0]);
-        for index in 0..current.len() - 1 {
-            let a = current[index];
-            let b = current[index + 1];
-            next.push(Sample {
-                x: a.x + (b.x - a.x) * 0.25,
-                y: a.y + (b.y - a.y) * 0.25,
-                width: a.width + (b.width - a.width) * 0.25,
-                angle: None,
-            });
-            next.push(Sample {
-                x: a.x + (b.x - a.x) * 0.75,
-                y: a.y + (b.y - a.y) * 0.75,
-                width: a.width + (b.width - a.width) * 0.75,
-                angle: None,
-            });
-        }
-        next.push(current[current.len() - 1]);
-        current = next;
-    }
-    current
 }
 
 // --- constant-width path ----------------------------------------------------

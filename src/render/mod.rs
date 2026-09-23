@@ -1,5 +1,6 @@
 pub mod dirty_region;
 pub mod ink_path;
+mod ink_samples;
 pub mod js_number;
 pub mod render_item;
 pub mod render_layer;
