@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::Rect;
@@ -119,13 +121,38 @@ impl PageData {
         Some(self.strokes.remove(index))
     }
 
+    /// Removes the named strokes in one pass (one index invalidate) and returns
+    /// them in z-order. Ids not on the page are ignored. Off the pointer hot
+    /// path (undo, selection delete); the erasers remove by index instead.
     pub fn remove_strokes_by_ids(&mut self, stroke_ids: &[String]) -> Vec<Stroke> {
-        let mut removed = Vec::new();
-        for stroke_id in stroke_ids {
-            if let Some(stroke) = self.remove_stroke(stroke_id) {
-                removed.push(stroke);
-            }
+        let named: HashSet<&str> = stroke_ids.iter().map(String::as_str).collect();
+        let indices: Vec<usize> = self
+            .strokes
+            .iter()
+            .enumerate()
+            .filter(|(_, stroke)| named.contains(stroke.stroke_id.as_str()))
+            .map(|(index, _)| index)
+            .collect();
+        self.remove_strokes_at(&indices)
+    }
+
+    /// Removes the strokes at `indices` (strictly ascending, e.g. a hit query's
+    /// result) in one pass with one index invalidate; returns them in z-order.
+    pub fn remove_strokes_at(&mut self, indices: &[usize]) -> Vec<Stroke> {
+        if indices.is_empty() {
+            return Vec::new();
         }
+        let mut position = 0;
+        let mut pending = indices.iter().peekable();
+        let removed = self
+            .strokes
+            .extract_if(.., |_| {
+                let hit = pending.next_if_eq(&&position).is_some();
+                position += 1;
+                hit
+            })
+            .collect();
+        self.spatial_index.invalidate();
         removed
     }
 
@@ -287,5 +314,32 @@ mod tests {
         assert_eq!(ids(&page), ["a1", "a2", "b", "d1", "e1", "e2", "e3"]);
         let pieces: Vec<&str> = landed.iter().map(|&i| page.strokes[i].stroke_id.as_str()).collect();
         assert_eq!(pieces, ["a1", "a2", "d1", "e1", "e2", "e3"]);
+    }
+
+    #[test]
+    fn remove_strokes_at_takes_the_indexed_strokes_out_in_z_order() {
+        let mut page = PageData::new("p", 100.0, 100.0);
+        for id in ["a", "b", "c", "d"] {
+            page.add_stroke(stroke_with_id(id));
+        }
+        let removed = page.remove_strokes_at(&[1, 3]);
+        assert_eq!(removed.iter().map(|s| s.stroke_id.as_str()).collect::<Vec<_>>(), ["b", "d"]);
+        assert_eq!(ids(&page), ["a", "c"]);
+    }
+
+    #[test]
+    fn remove_strokes_by_ids_removes_every_named_stroke_small_or_large_batch() {
+        for count in [3usize, 40] {
+            let mut page = PageData::new("p", 100.0, 100.0);
+            let all: Vec<String> = (0..count * 2).map(|i| format!("s{i}")).collect();
+            for id in &all {
+                page.add_stroke(stroke_with_id(id));
+            }
+            let gone: Vec<String> = all.iter().step_by(2).rev().cloned().collect();
+            let removed = page.remove_strokes_by_ids(&gone);
+            assert_eq!(removed.len(), count);
+            assert!(page.strokes.iter().all(|s| !gone.contains(&s.stroke_id)));
+            assert_eq!(page.strokes.len(), count);
+        }
     }
 }

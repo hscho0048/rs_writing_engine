@@ -5,7 +5,6 @@ use crate::eraser::eraser_engine::EraserEngine;
 use crate::eraser::hit_test::sample_eraser_path;
 use crate::geometry::{Point, Rect};
 use crate::storage::page_data::PageData;
-use crate::stroke::stroke::Stroke;
 use crate::stroke::stroke_point::StrokePoint;
 use crate::tool::tool_type::ToolType;
 
@@ -120,7 +119,10 @@ fn principal_axis_reversals(points: &[Point]) -> usize {
 /// half is the false-positive budget: zig-zag shading inside an outline
 /// touches the outline but doesn't come close to containing its (much
 /// bigger) bbox, so the outline is never a target.
-pub fn scribble_targets(page: &PageData, points: &[StrokePoint], width: f32) -> Vec<Stroke> {
+///
+/// Returned as ascending indices into `page.strokes`: the caller deletes them
+/// from this same page next, by index, without cloning or looking them up.
+pub fn scribble_targets(page: &PageData, points: &[StrokePoint], width: f32) -> Vec<usize> {
     if points.len() < 2 {
         return Vec::new();
     }
@@ -141,11 +143,10 @@ pub fn scribble_targets(page: &PageData, points: &[StrokePoint], width: f32) -> 
 
     let eraser = EraserEngine { radius };
     eraser
-        .hit_strokes_along_path(page, &centers)
+        .hit_indices_along_path(page, &centers)
         .into_iter()
-        .filter(|stroke| !matches!(stroke.tool_type, ToolType::Text))
-        .filter(|stroke| is_contained(&stroke.bounding_box, &scribble_bbox))
-        .cloned()
+        .filter(|&index| !matches!(page.strokes[index].tool_type, ToolType::Text))
+        .filter(|&index| is_contained(&page.strokes[index].bounding_box, &scribble_bbox))
         .collect()
 }
 
