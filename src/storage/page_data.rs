@@ -104,6 +104,13 @@ impl PageData {
         self.spatial_index.invalidate();
     }
 
+    /// For callers that edit strokes in place through the public `strokes` Vec
+    /// (a selection move/scale): bounding boxes changed under the spatial grid,
+    /// so it must be rebuilt before the next hit query.
+    pub fn invalidate_spatial_index(&self) {
+        self.spatial_index.invalidate();
+    }
+
     /// Inserts a stroke at `index`, clamped to the current length. Used by undo to
     /// restore a removed stroke at its original z-order position instead of the top.
     pub fn insert_stroke_at(&mut self, index: usize, stroke: Stroke) {

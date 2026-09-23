@@ -283,3 +283,39 @@ fn stroke_eraser_deletes_entire_hit_stroke() {
     assert_eq!(page.strokes.len(), 1);
     assert_eq!(page.strokes[0].stroke_id, original_id);
 }
+
+/// Moving a selection rewrites stroke bounding boxes in place. The page's
+/// spatial grid (already built here by an earlier eraser tap) must forget the
+/// old positions, or the eraser keeps looking for the stroke where it was.
+#[test]
+fn eraser_finds_a_stroke_where_its_selection_was_moved_to() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    for (i, x) in [100.0f32, 120.0, 140.0].into_iter().enumerate() {
+        let kind = match i {
+            0 => InputEventType::PointerDown,
+            2 => InputEventType::PointerUp,
+            _ => InputEventType::PointerMove,
+        };
+        engine.send(tool_event(kind, ToolType::Pen, 1, x, 100.0, i as u64 + 1));
+    }
+    let id = engine.document().get_page("page_001").unwrap().strokes[0]
+        .stroke_id
+        .clone();
+    let eraser_tap = |engine: &mut WritingEngine, x: f32, y: f32, ts: u64| {
+        let mut down = tool_event(InputEventType::PointerDown, ToolType::Eraser, 2, x, y, ts);
+        down.eraser_mode = EraserMode::Stroke;
+        let packet = engine.send(down);
+        let mut up = tool_event(InputEventType::PointerUp, ToolType::Eraser, 2, x, y, ts + 1);
+        up.eraser_mode = EraserMode::Stroke;
+        engine.send(up);
+        packet
+    };
+    // Far from the stroke: erases nothing, but builds the grid.
+    assert!(eraser_tap(&mut engine, 900.0, 1500.0, 10).deleted_stroke_ids.is_empty());
+
+    engine.select_items("page_001", &[id.clone()]);
+    engine.translate_selection("page_001", 600.0, 900.0, 20);
+    engine.clear_selection("page_001");
+
+    assert_eq!(eraser_tap(&mut engine, 720.0, 1000.0, 30).deleted_stroke_ids, vec![id]);
+}

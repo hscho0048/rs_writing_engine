@@ -62,6 +62,12 @@ impl WritingEngine {
                     after: stroke.clone(),
                 });
             }
+            // The strokes were edited in place, so the grid still holds their
+            // old bounds: without this the eraser and lasso looked for a moved
+            // stroke where it used to be.
+            if !changed_stroke_ids.is_empty() {
+                page.invalidate_spatial_index();
+            }
             for image in &mut page.images {
                 if !selected_stroke_ids.contains(&image.image_id) {
                     continue;
