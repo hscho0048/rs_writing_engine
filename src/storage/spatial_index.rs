@@ -58,25 +58,30 @@ struct Grid {
 fn build(strokes: &[Stroke]) -> Grid {
     let mut grid = Grid::default();
     for (index, stroke) in strokes.iter().enumerate() {
-        let (x0, y0, x1, y1) = cell_bounds(&stroke.bounding_box);
-        if cell_span(x0, y0, x1, y1).is_none() {
-            grid.oversized.push(index);
-            continue;
-        }
-        for cx in x0..=x1 {
-            for cy in y0..=y1 {
-                grid.cells.entry((cx, cy)).or_default().push(index);
-            }
-        }
+        insert(&mut grid, index, stroke);
     }
     grid
+}
+
+fn insert(grid: &mut Grid, index: usize, stroke: &Stroke) {
+    let (x0, y0, x1, y1) = cell_bounds(&stroke.bounding_box);
+    if cell_span(x0, y0, x1, y1).is_none() {
+        grid.oversized.push(index);
+        return;
+    }
+    for cx in x0..=x1 {
+        for cy in y0..=y1 {
+            grid.cells.entry((cx, cy)).or_default().push(index);
+        }
+    }
 }
 
 /// Per-page uniform grid over stroke bounding boxes (#7/#8). Lets the eraser and
 /// lasso gather only the strokes near a query region instead of scanning every
 /// stroke and running the precise geometry test on all of them. Built lazily from
-/// the page's strokes and dropped (invalidated) whenever the stroke set changes,
-/// so the cached indices always match the current `strokes` slice. Derived data:
+/// the page's strokes and dropped (invalidated) whenever the stroke set changes
+/// in a way that moves indices, so the cached indices always match the current
+/// `strokes` slice; an append (a commit) is indexed in place instead. Derived data:
 /// never serialized, ignored in equality (the field on `PageData` is `serde(skip)`).
 #[derive(Default)]
 pub struct SpatialIndex(RefCell<Option<Grid>>);
@@ -106,6 +111,15 @@ impl SpatialIndex {
         indices.sort_unstable();
         indices.dedup();
         indices
+    }
+
+    /// Index a stroke just appended at `index` (the new last one — no existing
+    /// index moves, so the grid stays valid). A grid not built yet stays
+    /// unbuilt; the next query builds it with this stroke included.
+    pub fn push(&self, index: usize, stroke: &Stroke) {
+        if let Some(grid) = self.0.borrow_mut().as_mut() {
+            insert(grid, index, stroke);
+        }
     }
 
     /// Drop the cached grid; the next query rebuilds it from the current strokes.
@@ -170,6 +184,50 @@ mod tests {
         strokes.remove(0);
         index.invalidate();
         assert_eq!(index.candidates(&Rect::new(880.0, 880.0, 60.0, 60.0), &strokes), vec![0]);
+    }
+
+    // W8: appending onto a built grid (a commit) answers every query exactly as
+    // a full rebuild would — gridded and oversized strokes alike — and keeps the
+    // grid built instead of dropping it.
+    #[test]
+    fn pushing_onto_a_built_grid_matches_a_full_rebuild() {
+        let index = SpatialIndex::default();
+        let mut strokes: Vec<Stroke> = (0..40)
+            .map(|i| stroke_at(&format!("s{i}"), i as f32 * 37.0, i as f32 * 23.0))
+            .collect();
+        let everything = Rect::new(-100.0, -100.0, 3000.0, 3000.0);
+        index.candidates(&everything, &strokes);
+
+        strokes.push(stroke_at("new", 700.0, 300.0));
+        index.push(strokes.len() - 1, &strokes[strokes.len() - 1]);
+        let mut huge = stroke_at("huge", 0.0, 0.0);
+        huge.bounding_box = Rect::new(-5.0e6, -5.0e6, 1.0e7, 1.0e7);
+        strokes.push(huge);
+        index.push(strokes.len() - 1, &strokes[strokes.len() - 1]);
+
+        assert!(index.0.borrow().is_some(), "the grid stays built");
+        for probe in [
+            Rect::new(690.0, 290.0, 30.0, 30.0),
+            Rect::new(0.0, 0.0, 60.0, 60.0),
+            Rect::new(900_000.0, 900_000.0, 10.0, 10.0),
+            everything,
+        ] {
+            assert_eq!(
+                index.candidates(&probe, &strokes),
+                SpatialIndex::default().candidates(&probe, &strokes),
+                "probe {probe:?}"
+            );
+        }
+    }
+
+    // An unbuilt grid stays unbuilt on push: the next query builds it whole.
+    #[test]
+    fn pushing_onto_an_unbuilt_grid_leaves_it_to_the_next_query() {
+        let index = SpatialIndex::default();
+        let strokes = vec![stroke_at("a", 10.0, 10.0)];
+        index.push(0, &strokes[0]);
+        assert!(index.0.borrow().is_none());
+        assert_eq!(index.candidates(&Rect::new(0.0, 0.0, 50.0, 50.0), &strokes), vec![0]);
     }
 
     // Cell counts grow with the AREA of a bounding box, so a stroke scaled to a

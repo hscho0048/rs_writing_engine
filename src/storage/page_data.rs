@@ -99,9 +99,12 @@ impl PageData {
         (removed, indices)
     }
 
+    /// Appends a stroke. No existing index moves, so the spatial grid (if
+    /// built) just gains the new stroke's cells instead of being dropped.
     pub fn add_stroke(&mut self, stroke: Stroke) {
         self.strokes.push(stroke);
-        self.spatial_index.invalidate();
+        let index = self.strokes.len() - 1;
+        self.spatial_index.push(index, &self.strokes[index]);
     }
 
     /// For callers that edit strokes in place through the public `strokes` Vec

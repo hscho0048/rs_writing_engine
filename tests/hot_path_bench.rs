@@ -168,3 +168,33 @@ fn tessellation_hit() {
         .collect();
     report("tessellation_hit (per full-page packet)", samples);
 }
+
+/// Write-then-erase cycles on the 500-stroke page: commit a stroke, then an
+/// eraser tap on empty paper (a hit query that finds nothing). Measures what a
+/// commit costs the next query — an index rebuild, or not.
+#[test]
+#[ignore]
+fn commit_then_query_500() {
+    let samples = (0..RUNS)
+        .map(|_| {
+            let mut engine = page_with_500_strokes();
+            let mut ts = 200_000;
+            let start = Instant::now();
+            for cycle in 0..50u64 {
+                engine.set_tool(ToolType::Pen);
+                for i in 0..30u64 {
+                    let x = 30.0 + i as f32 * 1.25;
+                    engine.handle_pointer_event(event(kind_at(i, 29), 1, x, 1880.0 + cycle as f32 * 0.1, ts));
+                    ts += 4;
+                }
+                engine.set_tool(ToolType::Eraser);
+                for i in 0..2u64 {
+                    engine.handle_pointer_event(event(kind_at(i, 1), 2, 1070.0, 1900.0, ts));
+                    ts += 4;
+                }
+            }
+            start.elapsed().as_secs_f64() * 1000.0 / 50.0
+        })
+        .collect();
+    report("commit_then_query_500 (per write+tap cycle)", samples);
+}
