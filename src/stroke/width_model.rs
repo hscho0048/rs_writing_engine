@@ -354,7 +354,7 @@ mod tests {
         let stroke = Stroke::new("s".into(), "p".into(), ToolType::Pencil, style, points, 0);
         let bounds = stroke.bounding_box;
         let item = RenderItem::from_stroke(&stroke, false);
-        for point in &item.render_points {
+        for point in item.render_points.iter() {
             let half = point.width / 2.0;
             assert!(
                 point.width > stroke.style.width * 1.6,

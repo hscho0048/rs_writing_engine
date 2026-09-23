@@ -35,7 +35,7 @@ required-features = ["reference-renderer"]
 
 [dependencies]
 flate2 = { version = "1.1.9", default-features = false, features = ["rust_backend"] }
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 # Compact binary transport for RenderPacket across the FFI (#9c): replaces the
 # per-event serde_json string. Pure-Rust, wasm-compatible, no default features.

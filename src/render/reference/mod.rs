@@ -203,7 +203,10 @@ fn draw_ballpoint(
     }
 
     let ribbon = match item.path_d.as_deref() {
-        Some(d) => Some((d.to_string(), item.path_joins.clone().unwrap_or_default())),
+        Some(d) => Some((
+            d.to_string(),
+            item.path_joins.as_deref().unwrap_or_default().to_string(),
+        )),
         None => variable_width_ribbon(points, ink.width, false)
             .map(|ribbon| (ribbon.d, ribbon.joins)),
     };
@@ -432,17 +435,17 @@ mod tests {
             width: 4.0,
             opacity: 1.0,
             points_start: None,
-            render_points: points,
+            render_points: points.into(),
             bounding_box: crate::geometry::Rect::new(0.0, 0.0, 100.0, 40.0),
             is_preview: false,
             audio_time_ms: None,
             audio_session_id: None,
             text: None,
-            path_d: path.as_ref().map(|path| path.d.clone()),
+            path_d: path.as_ref().map(|path| path.d.as_str().into()),
             path_joins: path
                 .as_ref()
                 .filter(|path| !path.joins.is_empty())
-                .map(|path| path.joins.clone()),
+                .map(|path| path.joins.as_str().into()),
             path_fill: path.as_ref().is_some_and(|path| path.fill),
         }
     }
@@ -571,7 +574,7 @@ mod tests {
             ..Paint::default()
         };
         paint.set_color(Color::BLACK);
-        for path in [Some(footprint.as_str()), joins.as_deref()].into_iter().flatten() {
+        for path in [Some(&*footprint), joins.as_deref()].into_iter().flatten() {
             if let Some(path) = parse_path(path) {
                 filled.fill_path(
                     &path,

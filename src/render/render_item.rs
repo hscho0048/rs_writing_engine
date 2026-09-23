@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -38,23 +39,46 @@ pub struct RenderPoint {
 /// The two slots fill independently because previews want only the first: a wet
 /// stroke re-renders every frame and the host builds its own preview geometry,
 /// so paying for a committed path there would be pure waste.
+///
+/// Both slots hand out shared `Arc`s, so a hit is a refcount bump rather than a
+/// copy of every point and path byte (W8). `Arc`, not `Rc`: a `Stroke` lives in
+/// the Tauri-managed engine state, which must be `Send`.
 #[derive(Default)]
 pub struct TessellationCache {
-    points: RefCell<Option<Vec<RenderPoint>>>,
+    points: RefCell<Option<Arc<[RenderPoint]>>>,
     // `Option<Option<_>>`: the outer is "has this been computed", the inner is
     // "does this tool produce a path at all".
-    ink_path: RefCell<Option<Option<InkPath>>>,
+    ink_path: RefCell<Option<Option<CachedInkPath>>>,
+}
+
+/// An [`InkPath`] as the cache hands it out: shared strings, and joins already
+/// folded to `None` when empty (the form `RenderItem::path_joins` carries).
+#[derive(Clone)]
+struct CachedInkPath {
+    d: Arc<str>,
+    joins: Option<Arc<str>>,
+    fill: bool,
 }
 
 impl TessellationCache {
-    fn get_or_fill(&self, compute: impl FnOnce() -> Vec<RenderPoint>) -> Vec<RenderPoint> {
+    fn get_or_fill(&self, compute: impl FnOnce() -> Vec<RenderPoint>) -> Arc<[RenderPoint]> {
         let mut slot = self.points.borrow_mut();
-        slot.get_or_insert_with(compute).clone()
+        slot.get_or_insert_with(|| compute().into()).clone()
     }
 
-    fn ink_path_or_fill(&self, compute: impl FnOnce() -> Option<InkPath>) -> Option<InkPath> {
+    fn ink_path_or_fill(
+        &self,
+        compute: impl FnOnce() -> Option<InkPath>,
+    ) -> Option<CachedInkPath> {
         let mut slot = self.ink_path.borrow_mut();
-        slot.get_or_insert_with(compute).clone()
+        slot.get_or_insert_with(|| {
+            compute().map(|path| CachedInkPath {
+                d: path.d.into(),
+                joins: (!path.joins.is_empty()).then(|| path.joins.into()),
+                fill: path.fill,
+            })
+        })
+        .clone()
     }
 
     /// Whether the tessellated points are already computed.
@@ -122,8 +146,9 @@ pub struct RenderItem {
     pub points_start: Option<usize>,
     /// Tessellated centreline in PAGE coordinates, each point carrying its
     /// effective width. The whole stroke unless `points_start` says otherwise.
+    /// Shared with the stroke's tessellation cache; serializes as a plain list.
     #[serde(default)]
-    pub render_points: Vec<RenderPoint>,
+    pub render_points: Arc<[RenderPoint]>,
     /// The WHOLE stroke's bounds in page coordinates, width-inflated — even on a
     /// tail-only item, so the host always knows the full region to repaint.
     pub bounding_box: Rect,
@@ -147,13 +172,13 @@ pub struct RenderItem {
     /// packet travels over bincode, a non-self-describing format where an omitted
     /// field desyncs the decoder. `None` costs one tag byte.
     #[serde(default)]
-    pub path_d: Option<String>,
+    pub path_d: Option<Arc<str>>,
     /// The ribbon's round joins and end caps in page coordinates, a separate
     /// filled path so its nonzero winding never interacts with the quads'.
     /// `None` for the constant-width and fountain-nib branches, which emit a
     /// single path.
     #[serde(default)]
-    pub path_joins: Option<String>,
+    pub path_joins: Option<Arc<str>>,
     /// How to paint `path_d`: filled with nonzero winding when true, otherwise
     /// stroked along the centreline at `width` with round caps and joins. Says
     /// so explicitly rather than leaving the host to infer it from `tool_type`.
@@ -203,7 +228,7 @@ impl RenderItem {
             opacity: style.opacity,
             blend_mode: style.blend_mode,
             points_start: None,
-            render_points: Vec::new(),
+            render_points: Arc::default(),
             bounding_box: image.bounds(),
             is_preview: false,
             layer: RenderLayerKind::Image,
@@ -227,7 +252,7 @@ impl RenderItem {
     ) -> Self {
         // `points` is always the stroke's full point list (both callers pass
         // `&stroke.points`), so the per-stroke tessellation cache is always valid
-        // here; fill it once and copy on subsequent renders.
+        // here; fill it once and share it on subsequent renders.
         let render_points = stroke
             .tessellation
             .get_or_fill(|| Self::tessellate(stroke, points));
@@ -264,10 +289,7 @@ impl RenderItem {
             audio_session_id: stroke.audio_session_id.clone(),
             text: stroke.text.clone(),
             path_d: ink_path.as_ref().map(|path| path.d.clone()),
-            path_joins: ink_path
-                .as_ref()
-                .filter(|path| !path.joins.is_empty())
-                .map(|path| path.joins.clone()),
+            path_joins: ink_path.as_ref().and_then(|path| path.joins.clone()),
             path_fill: ink_path.as_ref().is_some_and(|path| path.fill),
             grain_seed: matches!(stroke.tool_type, ToolType::Pencil)
                 .then(|| stroke.stroke_id.clone()),
@@ -343,6 +365,43 @@ mod tests {
 
         let after = RenderItem::from_stroke(&stroke, false).render_points;
         assert_eq!(after[0].x, 110.0);
+    }
+
+    // W8: a cache hit hands out the cached tessellation and path, not copies.
+    #[test]
+    fn a_cache_hit_shares_the_tessellation_instead_of_copying_it() {
+        let stroke = stroke_with(ToolType::Pen, StrokeStyle::pen("#111111", 8.0));
+        let first = RenderItem::from_stroke(&stroke, false);
+        let second = RenderItem::from_stroke(&stroke, false);
+        assert!(std::sync::Arc::ptr_eq(&first.render_points, &second.render_points));
+        assert!(std::sync::Arc::ptr_eq(
+            first.path_d.as_ref().expect("pen ships a path"),
+            second.path_d.as_ref().expect("pen ships a path"),
+        ));
+    }
+
+    // Sharing must not reach the wire: `Arc<[T]>` / `Arc<str>` serialize exactly
+    // like the `Vec` / `String` they replaced, in bincode and in JSON.
+    #[test]
+    fn shared_fields_serialize_like_the_owned_types_they_replaced() {
+        let item = RenderItem::from_stroke(
+            &stroke_with(ToolType::Pen, StrokeStyle::pen("#111111", 8.0)),
+            false,
+        );
+        let owned = (
+            item.render_points.to_vec(),
+            item.path_d.as_deref().map(str::to_owned),
+            item.path_joins.as_deref().map(str::to_owned),
+        );
+        let shared = (
+            item.render_points.clone(),
+            item.path_d.clone(),
+            item.path_joins.clone(),
+        );
+        assert_eq!(bincode::serialize(&owned).unwrap(), bincode::serialize(&shared).unwrap());
+        assert_eq!(serde_json::to_string(&owned).unwrap(), serde_json::to_string(&shared).unwrap());
+        let bytes = bincode::serialize(&item).unwrap();
+        assert_eq!(bincode::deserialize::<RenderItem>(&bytes).unwrap(), item);
     }
 
     fn stroke_with(tool: ToolType, style: StrokeStyle) -> Stroke {

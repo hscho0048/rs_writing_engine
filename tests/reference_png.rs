@@ -107,17 +107,17 @@ fn item_for(case: &serde_json::Value) -> RenderItem {
         width,
         opacity: 1.0,
         points_start: None,
-        render_points: points,
+        render_points: points.into(),
         bounding_box: bounds,
         is_preview: false,
         audio_time_ms: None,
         audio_session_id: None,
         text: None,
-        path_d: path.as_ref().map(|path| path.d.clone()),
+        path_d: path.as_ref().map(|path| path.d.as_str().into()),
         path_joins: path
             .as_ref()
             .filter(|path| !path.joins.is_empty())
-            .map(|path| path.joins.clone()),
+            .map(|path| path.joins.as_str().into()),
         path_fill: path.as_ref().is_some_and(|path| path.fill),
         text_rotation: 0.0,
     }
