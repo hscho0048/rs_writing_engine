@@ -1,8 +1,10 @@
 //! Scribble-to-erase detection, run once on a stroke's raw builder points at
 //! pen-up. See `docs/superpowers/specs/2026-09-scribble-erase-design.md`.
 
+use std::collections::HashMap;
+
 use crate::eraser::eraser_engine::EraserEngine;
-use crate::eraser::hit_test::sample_eraser_path;
+use crate::eraser::hit_test::{sample_eraser_path, stroke_intersects_circle};
 use crate::geometry::{Point, Rect};
 use crate::storage::page_data::PageData;
 use crate::stroke::stroke_point::StrokePoint;
@@ -141,13 +143,80 @@ pub fn scribble_targets(page: &PageData, points: &[StrokePoint], width: f32) -> 
     let scribble_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
     let scribble_bbox = Rect::from_points(&scribble_points);
 
-    let eraser = EraserEngine { radius };
-    eraser
-        .hit_indices_along_path(page, &centers)
+    // A scribble densifies into thousands of centres, and the plain hit test
+    // ran every candidate stroke against all of them. Same result, less work:
+    // the two bbox filters go first (they are ANDed with the hit test, so the
+    // order is free), and each survivor meets only the centres bucketed near
+    // its own bounds. Bucketing drops no centre, so this is exact — unlike
+    // keeping one centre per cell, which misses strokes only a dropped centre
+    // reached.
+    let buckets = CentreBuckets::new(&centers);
+    EraserEngine { radius }
+        .candidate_indices(page, &centers)
         .into_iter()
-        .filter(|&index| !matches!(page.strokes[index].tool_type, ToolType::Text))
-        .filter(|&index| is_contained(&page.strokes[index].bounding_box, &scribble_bbox))
+        .filter(|&index| {
+            let stroke = &page.strokes[index];
+            !matches!(stroke.tool_type, ToolType::Text)
+                && is_contained(&stroke.bounding_box, &scribble_bbox)
+        })
+        .filter(|&index| {
+            let stroke = &page.strokes[index];
+            // Every centre `stroke_intersects_circle` does not bbox-reject lies
+            // within `reach` of the stroke's bounds; +1 absorbs f32 rounding.
+            let reach = radius + stroke.style.width * 0.5 + 1.0;
+            buckets.any_near(&stroke.bounding_box.inflate(reach), |center| {
+                stroke_intersects_circle(stroke, center, radius)
+            })
+        })
         .collect()
+}
+
+/// Bucket size for [`CentreBuckets`], in page units: a short stroke's reach
+/// spans a few buckets, and a bucket holds a few passes of centres.
+const CENTRE_BUCKET: f32 = 32.0;
+
+/// A scribble's centres grouped by `CENTRE_BUCKET`-sized cell, so a stroke
+/// is only tested against the centres near it.
+struct CentreBuckets<'a> {
+    cells: HashMap<(i32, i32), Vec<Point>>,
+    all: &'a [Point],
+}
+
+impl<'a> CentreBuckets<'a> {
+    fn new(centers: &'a [Point]) -> Self {
+        let mut cells: HashMap<(i32, i32), Vec<Point>> = HashMap::new();
+        for center in centers {
+            cells.entry(bucket_of(center.x, center.y)).or_default().push(*center);
+        }
+        Self {
+            cells,
+            all: centers,
+        }
+    }
+
+    /// Whether `hit` holds for any centre inside `rect`'s buckets. A rect
+    /// spanning more buckets than there are centres just scans them all.
+    fn any_near(&self, rect: &Rect, mut hit: impl FnMut(Point) -> bool) -> bool {
+        let (x0, y0) = bucket_of(rect.x, rect.y);
+        let (x1, y1) = bucket_of(rect.right(), rect.bottom());
+        let span = (i64::from(x1) - i64::from(x0) + 1).saturating_mul(i64::from(y1) - i64::from(y0) + 1);
+        if span > self.all.len() as i64 {
+            return self.all.iter().any(|center| hit(*center));
+        }
+        (x0..=x1).any(|cx| {
+            (y0..=y1).any(|cy| {
+                self.cells
+                    .get(&(cx, cy))
+                    .is_some_and(|bucket| bucket.iter().any(|center| hit(*center)))
+            })
+        })
+    }
+}
+
+/// `as i32` saturates, so a non-finite coordinate lands on an i32 bound (and
+/// then on the scan-everything path) rather than wrapping.
+fn bucket_of(x: f32, y: f32) -> (i32, i32) {
+    ((x / CENTRE_BUCKET).floor() as i32, (y / CENTRE_BUCKET).floor() as i32)
 }
 
 /// `stroke_bbox` counts as covered when `CONTAINMENT_RATIO` of its area lies
@@ -307,5 +376,125 @@ mod tests {
         let scale = 5.0 / full_diagonal;
         let points = zigzag(10, 60.0, 3.0, 3.0, scale);
         assert!(!is_scribble(&points));
+    }
+
+    // --- W8: coarse-to-fine targeting must equal the pre-W8 algorithm ---
+
+    use crate::stroke::stroke::Stroke;
+    use crate::stroke::stroke_style::StrokeStyle;
+
+    /// The audit's lossy idea, kept only to prove a case it gets wrong: the
+    /// first centre in each radius-sized cell, the rest dropped.
+    fn cell_representatives(centers: &[Point], cell: f32) -> Vec<Point> {
+        let mut seen = std::collections::HashSet::new();
+        centers
+            .iter()
+            .copied()
+            .filter(|c| seen.insert(((c.x / cell).floor() as i32, (c.y / cell).floor() as i32)))
+            .collect()
+    }
+
+    fn centres_of(points: &[StrokePoint], radius: f32) -> Vec<Point> {
+        points
+            .windows(2)
+            .flat_map(|p| sample_eraser_path(Point::new(p[0].x, p[0].y), Point::new(p[1].x, p[1].y), radius))
+            .collect()
+    }
+
+    /// The pre-W8 `scribble_targets`, verbatim in effect: every centre, the
+    /// text and containment filters applied after the hit test.
+    fn reference_targets(page: &PageData, points: &[StrokePoint], width: f32) -> Vec<usize> {
+        let radius = width / 2.0 + 2.0;
+        let bbox = Rect::from_points(&points.iter().map(|p| Point::new(p.x, p.y)).collect::<Vec<_>>());
+        EraserEngine { radius }
+            .hit_indices_along_path(page, &centres_of(points, radius))
+            .into_iter()
+            .filter(|&i| !matches!(page.strokes[i].tool_type, ToolType::Text))
+            .filter(|&i| is_contained(&page.strokes[i].bounding_box, &bbox))
+            .collect()
+    }
+
+    /// What the audit's lossy suggestion would have done: one centre per
+    /// radius cell, tested at the plain radius.
+    fn lossy_grid_targets(page: &PageData, points: &[StrokePoint], width: f32) -> Vec<usize> {
+        let radius = width / 2.0 + 2.0;
+        let bbox = Rect::from_points(&points.iter().map(|p| Point::new(p.x, p.y)).collect::<Vec<_>>());
+        EraserEngine { radius }
+            .hit_indices_along_path(page, &cell_representatives(&centres_of(points, radius), radius))
+            .into_iter()
+            .filter(|&i| is_contained(&page.strokes[i].bounding_box, &bbox))
+            .collect()
+    }
+
+    fn stroke(id: String, tool: ToolType, width: f32, points: Vec<StrokePoint>) -> Stroke {
+        Stroke::new(id, "p".into(), tool, StrokeStyle::pen("#000000", width), points, 1)
+    }
+
+    #[test]
+    fn coarse_to_fine_matches_the_reference_on_a_dense_page() {
+        let mut page = PageData::new("p", 400.0, 400.0);
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for i in 0..900 {
+            let (x, y) = ((i % 30) as f32 * 10.0 + next() * 6.0, (i / 30) as f32 * 10.0 + next() * 6.0);
+            let (dx, dy, width) = (next() * 8.0 - 4.0, next() * 8.0 - 4.0, 0.5 + next() * 4.0);
+            let tool = if i % 17 == 0 { ToolType::Text } else { ToolType::Pen };
+            page.add_stroke(stroke(
+                format!("s{i}"),
+                tool,
+                width,
+                vec![StrokePoint::new(x, y, 1), StrokePoint::new(x + dx, y + dy, 2)],
+            ));
+        }
+        for (legs, leg_width, drift, width, scale) in [
+            (18, 60.0, 6.0, 4.0, 1.0),
+            (30, 120.0, 4.0, 1.0, 2.0),
+            (12, 40.0, 9.0, 12.0, 1.5),
+        ] {
+            let scribble = zigzag(legs, leg_width, drift, 2.0, scale);
+            let expected = reference_targets(&page, &scribble, width);
+            assert!(!expected.is_empty(), "the case must erase something");
+            assert_eq!(scribble_targets(&page, &scribble, width), expected);
+        }
+    }
+
+    #[test]
+    fn a_stroke_touched_only_by_a_non_representative_centre_is_still_erased() {
+        let width = 4.0;
+        let radius = width / 2.0 + 2.0;
+        let scribble = zigzag(10, 40.0, 8.0, 1.0, 1.0);
+        let bbox = Rect::from_points(&scribble.iter().map(|p| Point::new(p.x, p.y)).collect::<Vec<_>>());
+        let centres = centres_of(&scribble, radius);
+        let representatives = cell_representatives(&centres, radius);
+        // A 1-wide dash (eraser reach radius + 0.5) just inside the reach of some
+        // centre, pushed away from every representative's reach.
+        let reach = radius + 0.5;
+        let spot = centres
+            .iter()
+            .flat_map(|c| {
+                (0..16).map(move |k| {
+                    let a = k as f32 * std::f32::consts::TAU / 16.0;
+                    Point::new(c.x + a.cos() * (reach - 0.2), c.y + a.sin() * (reach - 0.2))
+                })
+            })
+            .find(|p| {
+                bbox.contains_point(*p)
+                    && representatives.iter().all(|r| p.distance_to(*r) > reach + 0.2)
+            })
+            .expect("a spot only a dropped centre reaches");
+        let mut page = PageData::new("p", 200.0, 200.0);
+        page.add_stroke(stroke(
+            "dash".into(),
+            ToolType::Pen,
+            1.0,
+            vec![StrokePoint::new(spot.x, spot.y, 1), StrokePoint::new(spot.x + 0.01, spot.y, 2)],
+        ));
+
+        assert_eq!(reference_targets(&page, &scribble, width), vec![0]);
+        assert!(lossy_grid_targets(&page, &scribble, width).is_empty(), "a lossy dedupe misses it");
+        assert_eq!(scribble_targets(&page, &scribble, width), vec![0]);
     }
 }
