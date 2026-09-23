@@ -142,15 +142,43 @@ impl PageData {
         Some(original)
     }
 
+    /// `replace_stroke` for a batch addressed by index (strictly ascending, as
+    /// a hit query returns them): each stroke's pieces take its slot, so z-order
+    /// is kept, and the spatial index is invalidated once. Returns the indices
+    /// the pieces landed at, ascending. No id lookups — hashing every stroke id
+    /// per eraser move cost more than the scans it replaced.
+    // ponytail: one splice per replaced stroke (a tail memmove each); rebuild
+    // the Vec in one pass if a single move ever splits hundreds of strokes.
+    pub fn replace_strokes_at(&mut self, replacements: Vec<(usize, Vec<Stroke>)>) -> Vec<usize> {
+        let mut piece_indices = Vec::new();
+        // Where each stroke's pieces start once every earlier replacement has
+        // grown (or, erased whole, shrunk) the list ahead of it.
+        let mut shift = 0isize;
+        for (index, pieces) in &replacements {
+            let start = (*index as isize + shift) as usize;
+            piece_indices.extend(start..start + pieces.len());
+            shift += pieces.len() as isize - 1;
+        }
+        for (index, pieces) in replacements.into_iter().rev() {
+            self.strokes.splice(index..=index, pieces);
+        }
+        self.spatial_index.invalidate();
+        piece_indices
+    }
+
     /// Strokes near `region` via the per-page spatial grid (#7/#8), in z-order.
     /// A coarse superset (cell-level) of the strokes whose bounding box overlaps
     /// `region` — callers still apply their exact geometry test to the result.
     pub fn strokes_in_region(&self, region: &Rect) -> Vec<&Stroke> {
-        self.spatial_index
-            .candidates(region, &self.strokes)
+        self.stroke_indices_in_region(region)
             .into_iter()
             .map(|index| &self.strokes[index])
             .collect()
+    }
+
+    /// [`Self::strokes_in_region`] as ascending indices into `strokes`.
+    pub fn stroke_indices_in_region(&self, region: &Rect) -> Vec<usize> {
+        self.spatial_index.candidates(region, &self.strokes)
     }
 
     /// Deep copy under a new identity, for page duplication. Strokes and
@@ -220,5 +248,44 @@ impl PageData {
         std::mem::swap(&mut self.width, &mut self.height);
         self.rotation = (self.rotation + 90.0).rem_euclid(360.0);
         self.spatial_index.invalidate();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stroke::stroke_point::StrokePoint;
+    use crate::stroke::stroke_style::StrokeStyle;
+
+    fn stroke_with_id(id: &str) -> Stroke {
+        Stroke::new(
+            id.to_string(),
+            "p".to_string(),
+            ToolType::Pen,
+            StrokeStyle::pen("#111111", 2.0),
+            vec![StrokePoint::new(0.0, 0.0, 1), StrokePoint::new(10.0, 0.0, 2)],
+            1,
+        )
+    }
+
+    fn ids(page: &PageData) -> Vec<&str> {
+        page.strokes.iter().map(|stroke| stroke.stroke_id.as_str()).collect()
+    }
+
+    #[test]
+    fn replace_strokes_at_swaps_each_original_for_its_pieces_in_place() {
+        let mut page = PageData::new("p", 100.0, 100.0);
+        for id in ["a", "b", "c", "d", "e"] {
+            page.add_stroke(stroke_with_id(id));
+        }
+        let landed = page.replace_strokes_at(vec![
+            (0, vec![stroke_with_id("a1"), stroke_with_id("a2")]),
+            (2, vec![]),
+            (3, vec![stroke_with_id("d1")]),
+            (4, vec![stroke_with_id("e1"), stroke_with_id("e2"), stroke_with_id("e3")]),
+        ]);
+        assert_eq!(ids(&page), ["a1", "a2", "b", "d1", "e1", "e2", "e3"]);
+        let pieces: Vec<&str> = landed.iter().map(|&i| page.strokes[i].stroke_id.as_str()).collect();
+        assert_eq!(pieces, ["a1", "a2", "d1", "e1", "e2", "e3"]);
     }
 }

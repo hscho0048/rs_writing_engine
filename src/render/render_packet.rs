@@ -142,26 +142,25 @@ impl RenderPacket {
         }
     }
 
-    pub fn replacement(
+    /// Takes any iterator of stroke references so a caller can hand over the
+    /// page's own copies — rendering them fills the caches that stay in use.
+    pub fn replacement<'a>(
         page_id: impl Into<String>,
         deleted_stroke_ids: Vec<String>,
-        replacement_strokes: &[Stroke],
+        replacement_strokes: impl IntoIterator<Item = &'a Stroke>,
         dirty_rects: Vec<Rect>,
         revision: u64,
     ) -> Self {
         let mut dirty_regions: Vec<DirtyRegion> =
             dirty_rects.into_iter().map(DirtyRegion::new).collect();
-        dirty_regions.extend(
-            replacement_strokes
-                .iter()
-                .map(|stroke| DirtyRegion::new(stroke.bounding_box)),
-        );
+        let mut render_items = Vec::new();
+        for stroke in replacement_strokes {
+            dirty_regions.push(DirtyRegion::new(stroke.bounding_box));
+            render_items.push(RenderItem::from_stroke(stroke, false));
+        }
 
         Self {
-            render_items: replacement_strokes
-                .iter()
-                .map(|stroke| RenderItem::from_stroke(stroke, false))
-                .collect(),
+            render_items,
             dirty_regions,
             deleted_stroke_ids,
             ..Self::empty(page_id, revision)

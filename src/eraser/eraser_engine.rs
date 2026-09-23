@@ -21,6 +21,16 @@ impl EraserEngine {
         page: &'a PageData,
         centers: &[Point],
     ) -> Vec<&'a Stroke> {
+        self.hit_indices_along_path(page, centers)
+            .into_iter()
+            .map(|index| &page.strokes[index])
+            .collect()
+    }
+
+    /// [`Self::hit_strokes_along_path`] as indices into `page.strokes`, in
+    /// z-order — what a caller about to mutate the page needs, so it never has
+    /// to look the hits up again by id.
+    pub fn hit_indices_along_path(&self, page: &PageData, centers: &[Point]) -> Vec<usize> {
         if centers.is_empty() {
             return Vec::new();
         }
@@ -43,12 +53,12 @@ impl EraserEngine {
             (max_x - min_x) + self.radius * 2.0,
             (max_y - min_y) + self.radius * 2.0,
         );
-        page.strokes_in_region(&region)
+        page.stroke_indices_in_region(&region)
             .into_iter()
-            .filter(|stroke| {
+            .filter(|&index| {
                 centers
                     .iter()
-                    .any(|center| stroke_intersects_circle(stroke, *center, self.radius))
+                    .any(|center| stroke_intersects_circle(&page.strokes[index], *center, self.radius))
             })
             .collect()
     }

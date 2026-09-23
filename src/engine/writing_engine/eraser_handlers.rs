@@ -62,37 +62,40 @@ impl WritingEngine {
         let Some(page) = self.current_document.get_page(&event.page_id) else {
             return self.empty_event_packet(&event);
         };
-        let hit_strokes: Vec<Stroke> = eraser
-            .hit_strokes_along_path(page, &eraser_centers)
-            .into_iter()
-            .cloned()
-            .collect();
-        if hit_strokes.is_empty() {
+        // Indices, not clones: most hits on a drag are strokes the eraser only
+        // grazes, and only the ones that actually split need an owned copy
+        // (for undo). The page is not touched until every split is known, so
+        // the indices stay valid for the replacement below.
+        let hit_indices = eraser.hit_indices_along_path(page, &eraser_centers);
+        if hit_indices.is_empty() {
             return self.empty_event_packet(&event);
         }
 
         if matches!(event.eraser_mode, EraserMode::Stroke) {
+            let hit_strokes: Vec<Stroke> =
+                hit_indices.iter().map(|&index| page.strokes[index].clone()).collect();
             return self.handle_stroke_eraser_event(event, hit_strokes);
         }
 
         let mut deleted_ids = Vec::new();
         let mut dirty_rects = Vec::new();
-        let mut replacement_strokes = Vec::new();
+        let mut page_replacements = Vec::new();
         let mut commands = Vec::new();
 
-        for original in hit_strokes {
+        for index in hit_indices {
+            let original = &page.strokes[index];
             let erase_radius = eraser.radius + original.style.width * 0.5;
             let Some(replacements) =
-                split_stroke_at_eraser_contacts(&original, &eraser_centers, erase_radius)
+                split_stroke_at_eraser_contacts(original, &eraser_centers, erase_radius)
             else {
                 continue;
             };
             deleted_ids.push(original.stroke_id.clone());
             dirty_rects.push(original.bounding_box);
-            replacement_strokes.extend(replacements.clone());
+            page_replacements.push((index, replacements.clone()));
             commands.push(Command::ReplaceStroke {
                 page_id: event.page_id.clone(),
-                original,
+                original: original.clone(),
                 replacements,
             });
         }
@@ -104,30 +107,27 @@ impl WritingEngine {
         let Some(page_mut) = self.current_document.get_page_mut(&event.page_id) else {
             return self.empty_event_packet(&event);
         };
-        for command in &commands {
-            if let Command::ReplaceStroke {
-                original,
-                replacements,
-                ..
-            } = command
-            {
-                page_mut.replace_stroke(&original.stroke_id, replacements.clone());
-            }
-        }
+        let piece_indices = page_mut.replace_strokes_at(page_replacements);
 
         let command = if commands.len() == 1 {
             commands.remove(0)
         } else {
             Command::Batch { commands }
         };
-        self.undo_redo_manager.record(command.clone());
+        self.undo_redo_manager.record(command);
+        let revision = self.bump_revision();
 
+        // Rendered from the page's own pieces, in the order they were split
+        // (which is z-order), so the tessellation they fill stays in use.
+        let Some(page) = self.current_document.get_page(&event.page_id) else {
+            return self.empty_event_packet(&event);
+        };
         RenderPacket::replacement(
-            event.page_id,
+            event.page_id.clone(),
             deleted_ids,
-            &replacement_strokes,
+            piece_indices.iter().map(|&index| &page.strokes[index]),
             dirty_rects,
-            self.bump_revision(),
+            revision,
         )
     }
 
