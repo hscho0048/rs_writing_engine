@@ -9,6 +9,7 @@ use crate::tool::tool_type::ToolType;
 use super::stroke_metrics;
 use super::stroke_point::StrokePoint;
 use super::stroke_style::{tilt_orientation, StrokeStyle};
+use super::width_model::{shade_amount, PENCIL_SHADE_FADE};
 
 static STROKE_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
@@ -123,8 +124,9 @@ impl Stroke {
     }
 
     /// The opacity the stroke is drawn at. Pencil with tilt dynamics lays down
-    /// lighter "side of the lead" coverage: `opacity × (1 − 0.45·mean_flat)`.
-    /// Everything else is `style.opacity` unchanged.
+    /// lighter "side of the lead" coverage: `opacity × (1 − FADE·mean_shade)`,
+    /// so a writing grip keeps its full opacity. Everything else is
+    /// `style.opacity` unchanged.
     pub fn effective_opacity(&self) -> f32 {
         if !self.style.tilt_dynamics_active()
             || !matches!(self.tool_type, ToolType::Pencil)
@@ -135,9 +137,9 @@ impl Stroke {
         let total: f32 = self
             .points
             .iter()
-            .map(|point| tilt_orientation(point).1)
+            .map(|point| shade_amount(tilt_orientation(point).1))
             .sum();
-        self.style.opacity * (1.0 - 0.45 * total / self.points.len() as f32)
+        self.style.opacity * (1.0 - PENCIL_SHADE_FADE * total / self.points.len() as f32)
     }
 
     pub fn is_empty(&self) -> bool {

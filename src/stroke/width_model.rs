@@ -17,6 +17,32 @@ pub fn tilt_orientation(point: &StrokePoint) -> (f32, f32) {
     (ty.atan2(tx), flat)
 }
 
+/// `flat` where pencil shading starts and where it is full. A curve from upright
+/// spent its range on plain writing and left too little for a pen laid down to
+/// shade. Measured on device (2026-10-07): writing reads flat ≤ 0.30
+/// (tilt ≈ 19–24°/10–13°), the pen laid down to shade 0.51–0.59 (35–44°/37–43°).
+/// ponytail: tuned to one hand; per-user setting if another writer's
+/// handwriting starts shading or their shading never peaks.
+/// The ramp is deliberately long (0.33 → 0.7): a short one flipped shading on
+/// and off with small changes of grip.
+const SHADE_START: f32 = 0.33;
+const SHADE_FULL: f32 = 0.7;
+/// Pencil width at full shade, as a multiple of its tilt-free width, and the
+/// width cap (× base) that leaves room for it.
+const PENCIL_SHADE_WIDEN: f32 = 1.0;
+const PENCIL_SHADE_MAX_RATIO: f32 = 2.4;
+/// How much a fully shaded pencil stroke lightens. Kept small on purpose: the
+/// fade is one opacity per stroke (the mean shade of its points), so a strong
+/// one lagged behind the pen and re-tinted the part already drawn; the width,
+/// per point, carries the effect.
+pub(crate) const PENCIL_SHADE_FADE: f32 = 0.2;
+
+/// 0 up to a writing grip, 1 with the pen laid down (smoothstep between).
+pub fn shade_amount(flat: f32) -> f32 {
+    let t = ((flat - SHADE_START) / (SHADE_FULL - SHADE_START)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 impl StrokeStyle {
     /// Tilt dynamics apply only with tilt itself on.
     pub fn tilt_dynamics_active(&self) -> bool {
@@ -32,7 +58,7 @@ impl StrokeStyle {
             return self.width * 0.8;
         }
         let max_ratio = match tool_type {
-            ToolType::Pencil => 2.2,
+            ToolType::Pencil => PENCIL_SHADE_MAX_RATIO,
             ToolType::FountainPen => 1.72,
             _ => return self.width * 0.8,
         };
@@ -48,17 +74,31 @@ impl StrokeStyle {
         point: &StrokePoint,
         direction: Option<f32>,
     ) -> f32 {
-        if !self.pressure_enabled && !self.tilt_enabled {
+        // Pressure and tilt are independent: with pressure off, only tilt moves
+        // the width, and only on the two tools whose width reads tilt — every
+        // other pressure-off tool stays exactly constant.
+        let tilt_shapes_width =
+            self.tilt_enabled && matches!(tool_type, ToolType::Pencil | ToolType::FountainPen);
+        if !self.pressure_enabled && !tilt_shapes_width {
             return self.width.max(0.1);
         }
 
-        let pressure = if self.pressure_enabled {
-            point.pressure.clamp(0.05, 1.0)
-        } else {
-            1.0
+        let pressure = point.pressure.clamp(0.05, 1.0);
+        // Pressure off: the pressure curve (and the speed thinning that rides
+        // with it) is neutral 1.0, not the curve evaluated at full pressure —
+        // that was 1.38x base on the fountain.
+        let curve = |floor, range, gamma| {
+            if self.pressure_enabled {
+                pressure_curve(pressure, floor, range, gamma)
+            } else {
+                1.0
+            }
         };
-        let speed = point.speed.max(0.0);
-        let speed_norm = (speed / 1800.0).clamp(0.0, 1.0);
+        let speed_norm = if self.pressure_enabled {
+            (point.speed.max(0.0) / 1800.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let tilt = if self.tilt_enabled {
             ((point.tilt_x * point.tilt_x + point.tilt_y * point.tilt_y).sqrt() / 90.0)
                 .clamp(0.0, 1.0)
@@ -71,15 +111,15 @@ impl StrokeStyle {
         // bounds (as multiples of the base width).
         let (mut factor, min_ratio, mut max_ratio) = match tool_type {
             ToolType::Ballpoint => {
-                let pressure_factor = pressure_curve(pressure, 0.68, 0.40, 0.72);
+                let pressure_factor = curve(0.68, 0.40, 0.72);
                 (pressure_factor * (1.0 - speed_norm * 0.025), 0.58, 1.14)
             }
             ToolType::Pen => {
-                let pressure_factor = pressure_curve(pressure, 0.78, 0.30, 0.78);
+                let pressure_factor = curve(0.78, 0.30, 0.78);
                 (pressure_factor * (1.0 - speed_norm * 0.03), 0.62, 1.18)
             }
             ToolType::FountainPen => {
-                let pressure_factor = pressure_curve(pressure, 0.26, 1.12, 0.70);
+                let pressure_factor = curve(0.26, 1.12, 0.70);
                 (
                     pressure_factor * (1.0 + tilt * 0.38) * (1.0 - speed_norm * 0.12),
                     0.24,
@@ -87,7 +127,7 @@ impl StrokeStyle {
                 )
             }
             ToolType::Pencil => {
-                let pressure_factor = pressure_curve(pressure, 0.48, 0.52, 0.64);
+                let pressure_factor = curve(0.48, 0.52, 0.64);
                 (
                     pressure_factor * (1.0 + tilt * 0.22) * (1.0 - speed_norm * 0.04),
                     0.42,
@@ -95,7 +135,7 @@ impl StrokeStyle {
                 )
             }
             ToolType::Highlighter => (1.0, 1.0, 1.0),
-            _ => (pressure_curve(pressure, 0.62, 0.42, 0.72), 0.45, 1.45),
+            _ => (curve(0.62, 0.42, 0.72), 0.45, 1.45),
         };
 
         // Dynamics multiply on top of the magnitude boost above. Off, nothing
@@ -105,8 +145,8 @@ impl StrokeStyle {
             match tool_type {
                 // Side of the lead: wider, with room to widen.
                 ToolType::Pencil => {
-                    factor *= 1.0 + 0.8 * flat;
-                    max_ratio = 2.2;
+                    factor *= 1.0 + PENCIL_SHADE_WIDEN * shade_amount(flat);
+                    max_ratio = PENCIL_SHADE_MAX_RATIO;
                 }
                 // Nib angle: widest when the stroke runs across the azimuth.
                 ToolType::FountainPen if flat >= 0.05 => {
@@ -268,8 +308,68 @@ mod tests {
             flat > upright && flat > flat_off,
             "{upright} {flat} {flat_off}"
         );
-        // Past the old 1.34 cap: the side of the lead needs the 2.2 range.
+        // Past the old 1.34 cap: the side of the lead needs the wider range.
         assert!(flat > style.width * 1.34, "{flat}");
+    }
+
+    #[test]
+    fn pressure_off_still_shades_by_tilt_and_nothing_else() {
+        let pressure_off = |tool: &ToolType| {
+            let mut style = dynamic(tool, true);
+            style.pressure_enabled = false;
+            style
+        };
+        // Pencil: press strength and speed are ignored, tilt is not.
+        let tool = ToolType::Pencil;
+        let style = pressure_off(&tool);
+        let width = |pressure: f32, tilt: f32, speed: f32| {
+            let mut point = tilted(pressure, tilt, tilt);
+            point.speed = speed;
+            style.effective_width_for_point(&tool, &point, None)
+        };
+        assert_eq!(width(0.1, 0.0, 0.0), style.width, "upright = exactly base");
+        assert_eq!(width(0.1, 40.0, 0.0).to_bits(), width(0.9, 40.0, 2000.0).to_bits());
+        // 1.8857× base: the same number editor-prediction.selfcheck.cjs pins for
+        // the wet-preview mirror, so the two cannot drift apart.
+        let ratio = width(0.5, 40.0, 0.0) / style.width;
+        assert!((ratio - 1.8857).abs() < 1e-3, "{ratio}");
+        // Fountain upright: the neutral 1.0, not the full-pressure 1.38x.
+        let tool = ToolType::FountainPen;
+        let upright = pressure_off(&tool).effective_width_for_point(&tool, &tilted(0.2, 0.0, 0.0), None);
+        assert_eq!(upright, pressure_off(&tool).width);
+        // Tools whose width never reads tilt stay exactly constant.
+        for tool in [ToolType::Ballpoint, ToolType::Pen, ToolType::Highlighter, ToolType::Eraser] {
+            let mut style = pressure_off(&tool);
+            style.width = 7.0;
+            let mut point = tilted(0.3, 50.0, 30.0);
+            point.speed = 2500.0;
+            assert_eq!(style.effective_width_for_point(&tool, &point, Some(1.0)), 7.0, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn writing_grip_does_not_shade_but_laying_the_pencil_down_does() {
+        use crate::stroke::stroke::Stroke;
+        let tool = ToolType::Pencil;
+        let stroke = |tilt: f32, on: bool| {
+            let points = (0..4).map(|_| tilted(0.5, tilt, tilt)).collect();
+            Stroke::new("s".into(), "p".into(), tool.clone(), dynamic(&tool, on), points, 0)
+        };
+        let width = |s: &Stroke| s.style.effective_width_for_point(&tool, &s.points[0], None);
+        // The device-measured writing grip (24°/13° at its steepest): bit-identical
+        // to dynamics off.
+        let grip = |on: bool| {
+            let points = (0..4).map(|_| tilted(0.5, 24.0, 13.0)).collect();
+            Stroke::new("s".into(), "p".into(), tool.clone(), dynamic(&tool, on), points, 0)
+        };
+        let (on, off) = (grip(true), grip(false));
+        assert!(tilt_orientation(&on.points[0]).1 < SHADE_START);
+        assert_eq!(width(&on).to_bits(), width(&off).to_bits());
+        assert_eq!(on.effective_opacity(), off.effective_opacity());
+        // Laid down the way the same hand shades (40°/40°): clearly wider and lighter.
+        let shading = stroke(40.0, true);
+        assert!(width(&shading) > width(&on) * 1.5, "{} {}", width(&shading), width(&on));
+        assert!(shading.effective_opacity() < on.effective_opacity() * 0.9);
     }
 
     #[test]
@@ -284,8 +384,12 @@ mod tests {
         let opacity = dynamic(&ToolType::Pencil, true).opacity;
         assert_eq!(alpha(0.0, true), opacity);
         assert_eq!(alpha(60.0, false), opacity);
-        assert!((alpha(60.0, true) - opacity * (1.0 - 0.45 * 2.0 / 3.0)).abs() < 1e-4);
-        assert!(alpha(80.0, true) < alpha(60.0, true));
+        assert!(
+            (alpha(60.0, true) - opacity * (1.0 - PENCIL_SHADE_FADE * shade_amount(2.0 / 3.0))).abs()
+                < 1e-4
+        );
+        assert!(alpha(60.0, true) < alpha(40.0, true));
+        assert!(alpha(40.0, true) < opacity);
         // Only the pencil fades.
         let fountain = Stroke::new(
             "s".into(),
@@ -316,7 +420,7 @@ mod tests {
     fn dynamic_widths_stay_within_the_clamps() {
         for (tool, low, high) in [
             (ToolType::FountainPen, 0.24, 1.72),
-            (ToolType::Pencil, 0.42, 2.2),
+            (ToolType::Pencil, 0.42, PENCIL_SHADE_MAX_RATIO),
         ] {
             let style = dynamic(&tool, true);
             for pressure in [0.05, 0.5, 1.0] {
@@ -338,7 +442,7 @@ mod tests {
     fn flat_pencil_bounds_contain_every_ribbon_edge() {
         use crate::render::render_item::RenderItem;
         use crate::stroke::stroke::Stroke;
-        // Full pressure, pen lying nearly flat: widths push against the 2.2 cap.
+        // Full pressure, pen lying nearly flat: widths push against the cap.
         let points = (0..8)
             .map(|i| {
                 let mut point = tilted(1.0, 85.0, 0.0);
