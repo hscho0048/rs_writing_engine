@@ -2,7 +2,7 @@ use super::*;
 use writing_engine::{SearchResult, WorkspaceError, WorkspaceSearchResult};
 
 #[test]
-fn workspace_rejects_duplicate_and_invalid_documents() {
+fn workspace_rejects_duplicate_documents() {
     let mut workspace = WorkspaceEngine::new();
     workspace
         .open_new_document("doc", "Document", 1080.0, 1920.0)
@@ -12,10 +12,6 @@ fn workspace_rejects_duplicate_and_invalid_documents() {
         workspace.open_new_document("doc", "Duplicate", 1080.0, 1920.0),
         Err(WorkspaceError::DocumentAlreadyOpen("doc".to_string()))
     );
-    assert!(matches!(
-        workspace.open_document_json("not json"),
-        Err(WorkspaceError::InvalidDocumentJson(_))
-    ));
 }
 
 #[test]

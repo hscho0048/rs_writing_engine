@@ -27,10 +27,6 @@ impl<B: HapticsBackend> HapticManager<B> {
         }
     }
 
-    pub fn start_tool_feedback(&mut self, pointer: NativePointerId, tool: HapticTool) {
-        self.begin_feedback(pointer, tool, None, 0, true);
-    }
-
     /// Start (or restart with a new intensity bucket) the continuous feedback
     /// for a tool. The single place that talks to the backend for continuous
     /// feedback, so the skip logic below is the global spam bound: identical

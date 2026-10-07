@@ -1,7 +1,8 @@
 // hold_snap.rs — Workstream C: hold the pen still at the end of an ink stroke
 // to snap it to a line, rectangle or ellipse. Pure state; the engine drives it
 // from `handle_writing_event` (see docs/superpowers/specs/2026-09-hold-snap-design.md).
-use crate::geometry::{Point, Rect};
+use crate::geometry::Point;
+use crate::stroke::stroke_metrics::bounding_box;
 use crate::stroke::stroke_point::StrokePoint;
 
 use super::shape_fit::{
@@ -62,12 +63,7 @@ impl HoldSnap {
 /// Best of line, rectangle (both from `fit_shape`) and ellipse, if it clears
 /// `HOLD_SNAP_CONFIDENCE`. A line snaps to the raw first/last points.
 pub fn snap_shape_points(points: &[StrokePoint], ts: u64) -> Option<Vec<StrokePoint>> {
-    let bounds = Rect::from_points(
-        &points
-            .iter()
-            .map(|p| Point::new(p.x, p.y))
-            .collect::<Vec<_>>(),
-    );
+    let bounds = bounding_box(points);
     if bounds.width.hypot(bounds.height) < HOLD_SNAP_MIN_DIAGONAL {
         return None;
     }

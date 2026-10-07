@@ -1,5 +1,6 @@
 //! Axis-aligned ellipse fit and outline (hold-to-snap). Split out of shape_fit.rs.
-use crate::geometry::{Point, Rect};
+use crate::geometry::Rect;
+use crate::stroke::stroke_metrics::bounding_box;
 use crate::stroke::stroke_point::StrokePoint;
 
 use super::shape_model::{ShapeModel, ShapeType};
@@ -15,12 +16,11 @@ pub fn fit_ellipse(points: &[StrokePoint]) -> Option<ShapeModel> {
     if points.len() < MIN_POINTS_FOR_FIT {
         return None;
     }
-    let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
-    let bounds = Rect::from_points(&as_points);
+    let bounds = bounding_box(points);
     if bounds.width < f32::EPSILON || bounds.height < f32::EPSILON {
         return None;
     }
-    let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
+    let diagonal = bounds.diagonal();
     if !is_closed(points, diagonal) {
         return None;
     }

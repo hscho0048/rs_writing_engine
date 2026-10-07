@@ -2,6 +2,8 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::ptr;
 
+use crate::ffi::error_json;
+
 #[repr(C)]
 pub struct FfiBytes {
     pub ptr: *mut u8,
@@ -58,11 +60,6 @@ pub(super) fn string_to_c(value: String) -> *mut c_char {
     CString::new(sanitized)
         .expect("sanitized string has no null bytes")
         .into_raw()
-}
-
-pub(super) fn error_json(message: &str) -> String {
-    let escaped = serde_json::to_string(message).expect("serializing a string cannot fail");
-    format!("{{\"error\":{escaped}}}")
 }
 
 pub(super) fn vec_to_ffi_bytes(mut bytes: Vec<u8>) -> FfiBytes {

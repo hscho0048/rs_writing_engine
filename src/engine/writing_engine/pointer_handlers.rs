@@ -7,7 +7,6 @@ use crate::pdf::pdf_export_model::PdfExportOptions;
 use crate::pdf::pdf_writer::{export_document_to_pdf, PdfExportError};
 use crate::render::render_packet::RenderPacket;
 use crate::shape::hold_snap::HoldSnap;
-use crate::storage::{deserializer, serializer};
 use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::stroke::stroke_point::StrokePoint;
 use crate::stroke::stroke_style::StrokeStyle;
@@ -119,7 +118,6 @@ impl WritingEngine {
         let disposition = TouchBlocker::classify(
             &event,
             &self.pointer_state,
-            self.is_gesture_mode,
             self.palm_rejection_ms,
         );
 
@@ -215,12 +213,14 @@ impl WritingEngine {
         self.undo_redo_manager.can_redo()
     }
 
+    /// Compact: this string crosses the FFI (`writing_engine_save_document_json`);
+    /// pretty-printing doubled it.
     pub fn save_document_json(&self) -> Result<String, serde_json::Error> {
-        serializer::to_json(&self.current_document)
+        serde_json::to_string(&self.current_document)
     }
 
     pub fn load_document_json(json: &str) -> Result<Self, serde_json::Error> {
-        let document = deserializer::from_json(json)?;
+        let document = serde_json::from_str(json)?;
         Ok(Self::from_document(document))
     }
 

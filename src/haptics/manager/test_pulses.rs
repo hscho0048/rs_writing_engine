@@ -22,7 +22,7 @@ fn backend_start_failure_leaves_no_active_feedback() {
     assert!(log.lock().unwrap().starts.is_empty());
 }
 
-/// A routine pulse (tool select, click, save success, undo/redo) must not
+/// A routine pulse (click, save success, undo/redo) must not
 /// chop active continuous inking feedback: no backend call, diagnostics
 /// read "continuous_active", and the continuous feedback survives.
 #[test]
@@ -32,7 +32,6 @@ fn routine_pulse_is_skipped_while_continuous_feedback_is_active() {
     manager.apply_cue(begin(HapticTool::Pen));
     assert_eq!(manager.active_count(), 1);
     for event in [
-        HapticEvent::ToolSelect,
         HapticEvent::Click,
         HapticEvent::SaveSuccess,
         HapticEvent::UndoComplete,

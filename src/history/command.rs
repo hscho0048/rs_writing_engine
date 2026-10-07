@@ -5,8 +5,9 @@ use crate::stroke::stroke::Stroke;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-// The owned Stroke fields are part of the public command-construction API and
-// persisted JSON contract. Boxing them only to shrink this enum would break Rust callers.
+// The owned Stroke fields are part of the public command-construction API.
+// Commands live only in the in-memory undo/redo stacks (never persisted); the
+// serde derives just keep the JSON shape stable for the back-compat tests.
 #[allow(clippy::large_enum_variant)]
 pub enum Command {
     Batch {
@@ -28,46 +29,10 @@ pub enum Command {
         original: Stroke,
         replacements: Vec<Stroke>,
     },
-    ClearPage {
-        page_id: String,
-        strokes: Vec<Stroke>,
-        /// Original index of each stroke in `strokes`, so undo can restore z-order.
-        #[serde(default)]
-        indices: Vec<usize>,
-    },
     UpdateStroke {
         page_id: String,
         before: Stroke,
         after: Stroke,
-    },
-    MoveSelection {
-        page_id: String,
-        stroke_ids: Vec<String>,
-        dx: f32,
-        dy: f32,
-    },
-    ResizeSelection {
-        page_id: String,
-        stroke_ids: Vec<String>,
-        scale_x: f32,
-        scale_y: f32,
-    },
-    RotateSelection {
-        page_id: String,
-        stroke_ids: Vec<String>,
-        degrees: f32,
-    },
-    ChangeStyle {
-        page_id: String,
-        stroke_ids: Vec<String>,
-    },
-    AddAnnotation {
-        page_id: String,
-        annotation_id: String,
-    },
-    DeleteAnnotation {
-        page_id: String,
-        annotation_id: String,
     },
     /// A page that did not exist before (append, insert, duplicate). `snapshot` is
     /// the page as created, so redo after undo restores a duplicate's content;

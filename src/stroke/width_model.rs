@@ -31,6 +31,8 @@ const SHADE_FULL: f32 = 0.7;
 /// width cap (× base) that leaves room for it.
 const PENCIL_SHADE_WIDEN: f32 = 1.0;
 const PENCIL_SHADE_MAX_RATIO: f32 = 2.4;
+/// Fountain pen width cap (× base).
+const FOUNTAIN_MAX_RATIO: f32 = 1.72;
 /// How much a fully shaded pencil stroke lightens. Kept small on purpose: the
 /// fade is one opacity per stroke (the mean shade of its points), so a strong
 /// one lagged behind the pen and re-tinted the part already drawn; the width,
@@ -59,7 +61,7 @@ impl StrokeStyle {
         }
         let max_ratio = match tool_type {
             ToolType::Pencil => PENCIL_SHADE_MAX_RATIO,
-            ToolType::FountainPen => 1.72,
+            ToolType::FountainPen => FOUNTAIN_MAX_RATIO,
             _ => return self.width * 0.8,
         };
         let high = 1.0 + self.pressure_sensitivity.clamp(0.0, 3.0) * (max_ratio - 1.0);
@@ -123,7 +125,7 @@ impl StrokeStyle {
                 (
                     pressure_factor * (1.0 + tilt * 0.38) * (1.0 - speed_norm * 0.12),
                     0.24,
-                    1.72,
+                    FOUNTAIN_MAX_RATIO,
                 )
             }
             ToolType::Pencil => {
@@ -172,8 +174,9 @@ impl StrokeStyle {
     }
 }
 
+/// `pressure` arrives already clamped to `[0.05, 1.0]`.
 fn pressure_curve(pressure: f32, floor: f32, range: f32, gamma: f32) -> f32 {
-    floor + pressure.clamp(0.05, 1.0).powf(gamma) * range
+    floor + pressure.powf(gamma) * range
 }
 
 #[cfg(test)]
@@ -227,8 +230,8 @@ mod tests {
 
     fn dynamic(tool: &ToolType, on: bool) -> StrokeStyle {
         let mut style = match tool {
-            ToolType::Pencil => crate::tool::pencil_tool::default_style(),
-            _ => crate::tool::fountain_pen_tool::default_style(),
+            ToolType::Pencil => crate::engine::writing_engine::WritingEngine::default_style_for_tool(&ToolType::Pencil),
+            _ => crate::engine::writing_engine::WritingEngine::default_style_for_tool(&ToolType::FountainPen),
         };
         style.tilt_dynamics = on;
         style
@@ -419,7 +422,7 @@ mod tests {
     #[test]
     fn dynamic_widths_stay_within_the_clamps() {
         for (tool, low, high) in [
-            (ToolType::FountainPen, 0.24, 1.72),
+            (ToolType::FountainPen, 0.24, FOUNTAIN_MAX_RATIO),
             (ToolType::Pencil, 0.42, PENCIL_SHADE_MAX_RATIO),
         ] {
             let style = dynamic(&tool, true);

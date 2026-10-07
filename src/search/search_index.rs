@@ -22,10 +22,7 @@ impl SearchQuery {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            page_id: None,
-            case_sensitive: false,
-            limit: None,
-            min_confidence: None,
+            ..Self::default()
         }
     }
 }
@@ -56,16 +53,12 @@ pub struct SearchIndex {
 
 impl SearchIndex {
     pub fn apply_ocr_result(&mut self, result: OcrResult) {
-        if result.text.trim().is_empty() {
-            self.entries.retain(|entry| {
-                !(entry.page_id == result.page_id && entry.block_id == result.block_id)
-            });
-            return;
-        }
-
         self.entries.retain(|entry| {
             !(entry.page_id == result.page_id && entry.block_id == result.block_id)
         });
+        if result.text.trim().is_empty() {
+            return;
+        }
         let entry = HandwritingIndexEntry {
             page_id: result.page_id,
             block_id: result.block_id,
@@ -149,10 +142,6 @@ impl SearchIndex {
         }
 
         results
-    }
-
-    pub fn search_text(&self, text: &str) -> Vec<SearchResult> {
-        self.search(&SearchQuery::new(text))
     }
 }
 

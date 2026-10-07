@@ -1,7 +1,8 @@
 //! Polygon corners (Douglas–Peucker), polygon/star classification and outline
 //! (hold-to-snap). Split out of shape_fit.rs.
-use crate::geometry::{Point, Rect};
+use crate::geometry::Point;
 use crate::stroke::stroke_builder::perpendicular_distance;
+use crate::stroke::stroke_metrics::bounding_box;
 use crate::stroke::stroke_point::StrokePoint;
 
 use super::shape_model::{ShapeModel, ShapeType};
@@ -20,9 +21,7 @@ pub fn polygon_corners(points: &[StrokePoint]) -> Option<Vec<Point>> {
     if points.len() < MIN_POINTS_FOR_FIT + 1 {
         return None;
     }
-    let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
-    let bounds = Rect::from_points(&as_points);
-    let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
+    let diagonal = bounding_box(points).diagonal();
     if diagonal < f32::EPSILON || !is_closed(points, diagonal) {
         return None;
     }
@@ -136,9 +135,8 @@ fn polygon_type(corners: &[Point]) -> Option<ShapeType> {
 pub fn fit_polygon(points: &[StrokePoint]) -> Option<ShapeModel> {
     let corners = polygon_corners(points)?;
     let shape_type = polygon_type(&corners)?;
-    let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
-    let bounds = Rect::from_points(&as_points);
-    let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
+    let bounds = bounding_box(points);
+    let diagonal = bounds.diagonal();
     let edges: Vec<(StrokePoint, StrokePoint)> = (0..corners.len())
         .map(|index| {
             let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);

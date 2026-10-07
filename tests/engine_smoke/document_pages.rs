@@ -89,7 +89,7 @@ fn ocr_result_is_searchable_with_location() {
         stroke_ids: vec!["stroke_001".to_string()],
     });
 
-    let results = engine.search_handwriting("writing");
+    let results = engine.search_handwriting_with_query(writing_engine::SearchQuery::new("writing"));
 
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].page_id, "page_001");
@@ -132,7 +132,7 @@ fn ocr_results_survive_a_save_and_load_round_trip() {
     assert_eq!(corrected.confidence, 1.0);
     assert_eq!(corrected.stroke_ids, vec!["stroke_002".to_string()]);
     assert_eq!(corrected.bbox, Rect::new(10.0, 60.0, 200.0, 30.0));
-    assert_eq!(reloaded.search_handwriting("corrected").len(), 1);
+    assert_eq!(reloaded.search_handwriting_with_query(writing_engine::SearchQuery::new("corrected")).len(), 1);
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn pdf_text_is_derived_from_the_page_and_never_persisted() {
         stroke_ids: vec!["stroke_001".to_string()],
     });
 
-    assert_eq!(engine.search_handwriting("paragraph").len(), 1);
+    assert_eq!(engine.search_handwriting_with_query(writing_engine::SearchQuery::new("paragraph")).len(), 1);
     let saved: Vec<&str> = engine
         .document()
         .search_blocks
@@ -191,11 +191,11 @@ fn pdf_text_is_derived_from_the_page_and_never_persisted() {
 
     assert_eq!(reloaded.search_index().entries.len(), 2);
     assert_eq!(
-        reloaded.search_handwriting("paragraph").len(),
+        reloaded.search_handwriting_with_query(writing_engine::SearchQuery::new("paragraph")).len(),
         1,
         "the PDF text is re-derived on load, exactly once"
     );
-    assert_eq!(reloaded.search_handwriting("handwritten").len(), 1);
+    assert_eq!(reloaded.search_handwriting_with_query(writing_engine::SearchQuery::new("handwritten")).len(), 1);
 }
 
 #[test]
@@ -230,13 +230,13 @@ fn legacy_persisted_pdf_text_blocks_do_not_double_index_on_load() {
     let engine = WritingEngine::from_document(document);
 
     assert_eq!(engine.search_index().entries.len(), 2);
-    let pdf_hits = engine.search_handwriting("pdf text");
+    let pdf_hits = engine.search_handwriting_with_query(writing_engine::SearchQuery::new("pdf text"));
     assert_eq!(pdf_hits.len(), 1, "the page must be indexed once, not twice");
     assert_eq!(
         pdf_hits[0].text, "current pdf text",
         "the derived text must win over the persisted copy"
     );
-    assert_eq!(engine.search_handwriting("handwritten").len(), 1);
+    assert_eq!(engine.search_handwriting_with_query(writing_engine::SearchQuery::new("handwritten")).len(), 1);
     assert!(
         engine
             .document()
@@ -353,18 +353,16 @@ fn workspace_searches_across_open_documents() {
 
     for document_id in ["doc_a", "doc_b"] {
         workspace
-            .apply_ocr_result(
-                document_id,
-                OcrResult {
-                    page_id: "page_001".to_string(),
-                    block_id: format!("{document_id}_block"),
-                    text: format!("{document_id} shared search text"),
-                    confidence: 0.9,
-                    bbox: Rect::new(10.0, 10.0, 100.0, 20.0),
-                    stroke_ids: Vec::new(),
-                },
-            )
-            .unwrap();
+            .engine_mut(document_id)
+            .unwrap()
+            .apply_ocr_result(OcrResult {
+                page_id: "page_001".to_string(),
+                block_id: format!("{document_id}_block"),
+                text: format!("{document_id} shared search text"),
+                confidence: 0.9,
+                bbox: Rect::new(10.0, 10.0, 100.0, 20.0),
+                stroke_ids: Vec::new(),
+            });
     }
 
     let results = workspace.search_all_documents(writing_engine::SearchQuery::new("shared"));
@@ -455,48 +453,12 @@ fn rendering_records_no_history() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     assert!(!engine.can_undo());
     for _ in 0..100 {
-        engine.render_current_page();
         engine.render_page("page_001");
     }
     assert!(
         !engine.can_undo(),
         "rendering must not record any undoable operation"
     );
-}
-
-#[test]
-fn clear_page_without_indices_deserializes_for_old_logs() {
-    // Pre-change serialized form (no `indices` key) must still load.
-    let json = r#"{"type":"clear_page","page_id":"page_001","strokes":[]}"#;
-    let command: Command = serde_json::from_str(json).unwrap();
-    match command {
-        Command::ClearPage {
-            page_id,
-            strokes,
-            indices,
-        } => {
-            assert_eq!(page_id, "page_001");
-            assert!(strokes.is_empty());
-            assert!(indices.is_empty(), "missing indices must default to empty");
-        }
-        other => panic!("expected ClearPage, got {other:?}"),
-    }
-}
-
-#[test]
-fn clear_page_with_indices_roundtrips() {
-    let command = Command::ClearPage {
-        page_id: "page_001".to_string(),
-        strokes: Vec::new(),
-        indices: vec![2, 0, 1],
-    };
-    let json = serde_json::to_string(&command).unwrap();
-    let restored: Command = serde_json::from_str(&json).unwrap();
-    assert_eq!(command, restored);
-    match restored {
-        Command::ClearPage { indices, .. } => assert_eq!(indices, vec![2, 0, 1]),
-        other => panic!("expected ClearPage, got {other:?}"),
-    }
 }
 
 #[test]
@@ -579,7 +541,7 @@ fn soft_delete_then_restore_preserves_physical_page_order() {
             .position(|page| page.page_id == id)
     };
 
-    assert!(engine.soft_delete_page("page_002"));
+    assert_eq!(engine.soft_delete_pages(&["page_002".to_string()]), 1);
     // The deleted page keeps its slot among ALL pages: this is the invariant
     // the physical PDF page mapping (document_page_number) relies on.
     assert_eq!(position(&engine, "page_002"), Some(1));

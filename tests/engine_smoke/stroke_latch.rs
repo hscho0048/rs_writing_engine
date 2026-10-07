@@ -367,12 +367,12 @@ fn an_abandoned_pen_contact_expires_instead_of_killing_touch_forever() {
     let mut state = PointerState::default();
     state.update(&event(InputEventType::PointerDown, PointerType::Pen, 0.0, 0.0, 1_000));
     assert_eq!(
-        TouchBlocker::classify(&touch_at(2_000), &state, false, 0),
+        TouchBlocker::classify(&touch_at(2_000), &state, 0),
         InputDisposition::Palm,
         "a pen that is genuinely down still blocks touch"
     );
     assert_eq!(
-        TouchBlocker::classify(&touch_at(60_000), &state, false, 0),
+        TouchBlocker::classify(&touch_at(60_000), &state, 0),
         InputDisposition::Draw,
         "a contact with no events for a minute has been abandoned"
     );

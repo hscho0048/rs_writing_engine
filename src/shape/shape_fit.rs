@@ -4,7 +4,7 @@
 // ShapeType scaffolding (shape_model.rs). Deliberately narrow: only the two
 // shapes the shape tool can currently normalize into (see
 // engine::writing_engine::drawing_tool_handlers::handle_shape_event).
-use crate::geometry::{Point, Rect};
+use crate::stroke::stroke_metrics::bounding_box;
 use crate::stroke::stroke_point::StrokePoint;
 
 use super::shape_model::{ShapeModel, ShapeType};
@@ -24,9 +24,8 @@ pub fn fit_shape(points: &[StrokePoint]) -> Option<ShapeModel> {
     if points.len() < MIN_POINTS_FOR_FIT {
         return None;
     }
-    let as_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
-    let bounds = Rect::from_points(&as_points);
-    let diagonal = (bounds.width * bounds.width + bounds.height * bounds.height).sqrt();
+    let bounds = bounding_box(points);
+    let diagonal = bounds.diagonal();
     if diagonal < f32::EPSILON {
         return None;
     }
@@ -52,6 +51,7 @@ pub fn fit_shape(points: &[StrokePoint]) -> Option<ShapeModel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::Rect;
 
     fn points_at(coords: &[(f32, f32)]) -> Vec<StrokePoint> {
         coords

@@ -110,6 +110,12 @@ impl Rect {
         Point::new(self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 
+    /// `sqrt(w² + h²)` spelled out, not `hypot`: the shape fits' thresholds
+    /// were tuned on this exact arithmetic, and the two can differ in the last bit.
+    pub fn diagonal(&self) -> f32 {
+        (self.width * self.width + self.height * self.height).sqrt()
+    }
+
     pub fn inflate(&self, amount: f32) -> Self {
         Self::new(
             self.x - amount,

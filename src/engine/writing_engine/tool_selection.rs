@@ -1,8 +1,7 @@
 ﻿use super::WritingEngine;
 use crate::geometry::{clamp_dimension, clamp_ratio};
-use crate::stroke::stroke_style::StrokeStyle;
+use crate::stroke::stroke_style::{BlendMode, StrokeStyle};
 use crate::tool::tool_type::ToolType;
-use crate::tool::{fountain_pen_tool, highlighter_tool, pen_tool, pencil_tool, text_tool};
 
 impl WritingEngine {
     pub fn set_tool(&mut self, tool_type: ToolType) {
@@ -21,10 +20,22 @@ impl WritingEngine {
     /// `style_for_tool`) build on this instead of keeping their own table.
     pub fn default_style_for_tool(tool_type: &ToolType) -> StrokeStyle {
         match tool_type {
-            ToolType::Pen | ToolType::Ballpoint => pen_tool::default_style(),
-            ToolType::FountainPen => fountain_pen_tool::default_style(),
-            ToolType::Pencil => pencil_tool::default_style(),
-            ToolType::Highlighter => highlighter_tool::default_style(),
+            ToolType::Pen | ToolType::Ballpoint => StrokeStyle::pen("#000000", 2.0),
+            ToolType::FountainPen => StrokeStyle {
+                pressure_enabled: true,
+                tilt_enabled: true,
+                smoothing_level: 0.20,
+                ..StrokeStyle::pen("#111111", 5.0)
+            },
+            ToolType::Pencil => StrokeStyle {
+                opacity: 0.96,
+                blend_mode: BlendMode::Multiply,
+                pressure_enabled: true,
+                tilt_enabled: true,
+                smoothing_level: 0.12,
+                ..StrokeStyle::pen("#3f403d", 3.0)
+            },
+            ToolType::Highlighter => StrokeStyle::highlighter("#FFF176", 18.0),
             ToolType::Eraser => StrokeStyle {
                 pressure_enabled: false,
                 smoothing_level: 0.0,
@@ -32,10 +43,8 @@ impl WritingEngine {
             },
             ToolType::Lasso => StrokeStyle::pen("#22685F", 2.0),
             ToolType::Shape => StrokeStyle::pen("#1D4ED8", 4.0),
-            ToolType::Text => {
-                let options = text_tool::TextToolOptions::default();
-                StrokeStyle::pen(options.default_color, options.default_font_size)
-            }
+            // Width is the default font size.
+            ToolType::Text => StrokeStyle::pen("#000000", 16.0),
         }
     }
 
@@ -52,10 +61,6 @@ impl WritingEngine {
         style.smoothing_level = clamp_ratio(style.smoothing_level, 0.0, 1.0, 0.0);
         style.pressure_sensitivity = clamp_ratio(style.pressure_sensitivity, 0.0, 3.0, 1.0);
         self.current_style = style;
-    }
-
-    pub fn set_gesture_mode(&mut self, enabled: bool) {
-        self.is_gesture_mode = enabled;
     }
 
     /// Window after a pen lift during which a lone touch is rejected as palm.

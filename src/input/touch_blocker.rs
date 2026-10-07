@@ -6,7 +6,6 @@ pub struct TouchBlocker;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputDisposition {
     Draw,
-    Gesture,
     Palm,
     NonPrimaryTouch,
 }
@@ -19,7 +18,6 @@ impl TouchBlocker {
     pub fn classify(
         event: &InputEvent,
         pointer_state: &PointerState,
-        is_gesture_mode: bool,
         palm_rejection_ms: u32,
     ) -> InputDisposition {
         if !matches!(&event.pointer_type, PointerType::Touch) {
@@ -36,10 +34,6 @@ impl TouchBlocker {
 
         if event.allow_touch_drawing && event.is_primary {
             return InputDisposition::Draw;
-        }
-
-        if is_gesture_mode {
-            return InputDisposition::Gesture;
         }
 
         if !event.is_primary {

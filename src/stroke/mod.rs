@@ -7,7 +7,3 @@ pub mod stroke_point;
 pub mod stroke_smoothing;
 pub mod stroke_style;
 pub mod width_model;
-
-pub use stroke::Stroke;
-pub use stroke_point::StrokePoint;
-pub use stroke_style::StrokeStyle;

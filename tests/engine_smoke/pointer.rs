@@ -119,7 +119,7 @@ fn pointer_leave_clears_terminal_pointer_state() {
 }
 
 #[test]
-fn touch_input_is_blocked_outside_gesture_mode() {
+fn touch_input_is_blocked_by_default() {
     let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
     engine.set_tool(ToolType::Pen);
 
@@ -195,7 +195,7 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
     large_touch.allow_touch_drawing = true;
 
     assert_eq!(
-        TouchBlocker::classify(&large_touch, &PointerState::default(), true, 0),
+        TouchBlocker::classify(&large_touch, &PointerState::default(), 0),
         InputDisposition::Palm
     );
 
@@ -216,7 +216,7 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
         3,
     );
     assert_eq!(
-        TouchBlocker::classify(&touch, &pointer_state, true, 0),
+        TouchBlocker::classify(&touch, &pointer_state, 0),
         InputDisposition::Palm
     );
 
@@ -229,11 +229,7 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
     );
     second_touch.is_primary = false;
     assert_eq!(
-        TouchBlocker::classify(&second_touch, &PointerState::default(), true, 0),
-        InputDisposition::Gesture
-    );
-    assert_eq!(
-        TouchBlocker::classify(&second_touch, &PointerState::default(), false, 0),
+        TouchBlocker::classify(&second_touch, &PointerState::default(), 0),
         InputDisposition::NonPrimaryTouch
     );
 }
@@ -278,27 +274,27 @@ fn palm_window_suppresses_a_lone_touch_just_after_pen_up() {
 
     // 100ms after the lift: inside the window, suppressed.
     assert_eq!(
-        TouchBlocker::classify(&touch_at(1100), &pointer_state, false, WINDOW_MS),
+        TouchBlocker::classify(&touch_at(1100), &pointer_state, WINDOW_MS),
         InputDisposition::Palm
     );
     // Exactly at the window: half-open, so already allowed.
     assert_eq!(
-        TouchBlocker::classify(&touch_at(1200), &pointer_state, false, WINDOW_MS),
+        TouchBlocker::classify(&touch_at(1200), &pointer_state, WINDOW_MS),
         InputDisposition::Draw
     );
     // Well past it: allowed.
     assert_eq!(
-        TouchBlocker::classify(&touch_at(1300), &pointer_state, false, WINDOW_MS),
+        TouchBlocker::classify(&touch_at(1300), &pointer_state, WINDOW_MS),
         InputDisposition::Draw
     );
     // A zero window disables the gate entirely.
     assert_eq!(
-        TouchBlocker::classify(&touch_at(1100), &pointer_state, false, 0),
+        TouchBlocker::classify(&touch_at(1100), &pointer_state, 0),
         InputDisposition::Draw
     );
     // No pen has lifted yet: nothing to be too soon after.
     assert_eq!(
-        TouchBlocker::classify(&touch_at(1100), &PointerState::default(), false, WINDOW_MS),
+        TouchBlocker::classify(&touch_at(1100), &PointerState::default(), WINDOW_MS),
         InputDisposition::Draw
     );
 }
@@ -342,8 +338,8 @@ fn palm_window_never_suppresses_a_second_finger() {
     );
     second_touch.is_primary = false;
     assert_eq!(
-        TouchBlocker::classify(&second_touch, &pointer_state, true, 200),
-        InputDisposition::Gesture
+        TouchBlocker::classify(&second_touch, &pointer_state, 200),
+        InputDisposition::NonPrimaryTouch
     );
 }
 

@@ -3,13 +3,7 @@ mod extraction;
 mod object_parser;
 mod string_decoder;
 
-pub use extraction::{extract_pdf_page_text, extract_pdf_text_pages};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PdfPageText {
-    pub page_number: usize,
-    pub text: String,
-}
+pub use extraction::extract_pdf_page_text;
 
 #[derive(Clone, Debug)]
 struct RawPdfObject {

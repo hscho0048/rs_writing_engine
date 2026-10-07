@@ -192,12 +192,7 @@ impl WritingEngine {
                 indices: image_indices,
             });
         }
-        let command = if commands.len() == 1 {
-            commands.remove(0)
-        } else {
-            Command::Batch { commands }
-        };
-        self.undo_redo_manager.record(command);
+        self.undo_redo_manager.record_all(commands);
 
         RenderPacket::deletion(
             page_id.to_string(),
@@ -254,7 +249,7 @@ impl WritingEngine {
         }
         page.selected_stroke_ids = selected_stroke_ids.clone();
 
-        let mut commands: Vec<Command> = pasted
+        let commands: Vec<Command> = pasted
             .iter()
             .cloned()
             .map(|stroke| Command::AddStroke {
@@ -262,12 +257,7 @@ impl WritingEngine {
                 stroke,
             })
             .collect();
-        let command = if commands.len() == 1 {
-            commands.remove(0)
-        } else {
-            Command::Batch { commands }
-        };
-        self.undo_redo_manager.record(command.clone());
+        self.undo_redo_manager.record_all(commands);
 
         let mut packet =
             RenderPacket::from_strokes(page_id.to_string(), &pasted, false, self.bump_revision());

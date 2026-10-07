@@ -136,7 +136,7 @@ fn unsupported_pen_is_cached_as_unsupported() {
     let mut manager = HapticManager::new(backend);
     manager.apply_cue(begin(HapticTool::Pen));
     manager.apply_cue(begin(HapticTool::Pen));
-    manager.pulse(Some(PEN), HapticEvent::ToolSelect);
+    manager.pulse(Some(PEN), HapticEvent::Click);
     let log = log.lock().unwrap();
     assert_eq!(log.detect_calls, 1, "unsupported result must be cached");
     assert!(log.starts.is_empty());

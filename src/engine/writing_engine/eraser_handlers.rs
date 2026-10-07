@@ -106,12 +106,7 @@ impl WritingEngine {
         };
         let piece_indices = page_mut.replace_strokes_at(page_replacements);
 
-        let command = if commands.len() == 1 {
-            commands.remove(0)
-        } else {
-            Command::Batch { commands }
-        };
-        self.undo_redo_manager.record(command);
+        self.undo_redo_manager.record_all(commands);
         let revision = self.bump_revision();
 
         // Rendered from the page's own pieces, in the order they were split
@@ -133,9 +128,6 @@ impl WritingEngine {
         event: InputEvent,
         hit_indices: Vec<usize>,
     ) -> RenderPacket {
-        if hit_indices.is_empty() {
-            return self.empty_event_packet(&event);
-        }
         let Some((deleted_ids, dirty_rects)) =
             self.delete_strokes_and_record(&event.page_id, hit_indices)
         else {

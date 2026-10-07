@@ -238,7 +238,7 @@ fn workspace_c_abi_takes_a_tool_with_no_style_and_uses_that_tools_defaults() {
         r#"{"ok":true}"#
     );
     let committed = commit_a_stroke(workspace);
-    let defaults = crate::tool::pencil_tool::default_style();
+    let defaults = crate::WritingEngine::default_style_for_tool(&crate::ToolType::Pencil);
     assert_eq!(committed["tool_type"], "pencil", "got {committed}");
     assert_eq!(committed["width"], defaults.width, "got {committed}");
     assert_eq!(committed["color"], defaults.color, "got {committed}");
@@ -286,7 +286,7 @@ fn workspace_c_abi_pushes_a_tool_and_style_that_the_next_stroke_commits_with() {
     let pushed_width = 19.5_f32;
     assert_ne!(
         pushed_width,
-        crate::tool::highlighter_tool::default_style().width,
+        crate::WritingEngine::default_style_for_tool(&crate::ToolType::Highlighter).width,
         "the test width must differ from the preset it would fall back to"
     );
     // Spelled out rather than serialized from a `StrokeStyle`, and character for

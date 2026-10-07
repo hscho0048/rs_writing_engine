@@ -24,23 +24,8 @@ use jni::sys::jbyteArray;
 use jni::JNIEnv;
 
 use crate::engine::workspace_engine::{PageViewRequest, WorkspaceEngine};
+use crate::ffi::{error_json as error, set_tool_style_json};
 use crate::input::input_event::InputEvent;
-use crate::stroke::stroke_style::StrokeStyle;
-use crate::tool::tool_type::ToolType;
-
-/// The same `{"tool", "style"?, "palm_rejection_ms"?}` body the C ABI takes.
-#[derive(serde::Deserialize)]
-struct ToolStyleRequest {
-    tool: ToolType,
-    #[serde(default)]
-    style: Option<StrokeStyle>,
-    #[serde(default)]
-    palm_rejection_ms: Option<u32>,
-}
-
-fn error(message: impl std::fmt::Display) -> String {
-    serde_json::json!({ "error": message.to_string() }).to_string()
-}
 
 /// Every entry point answers with a Java string, so a failure to build one is
 /// the only thing that can go wrong after the work is done: hand back null and
@@ -138,21 +123,8 @@ pub unsafe extern "system" fn Java_com_inkdesk_engine_WritingEngine_setToolStyle
     ) else {
         return answer(&env, error("null workspace, document_id or json"));
     };
-    let request = match serde_json::from_str::<ToolStyleRequest>(&json) {
-        Ok(request) => request,
-        Err(problem) => return answer(&env, error(problem)),
-    };
-    let Some(engine) = workspace.engine_mut(&document_id) else {
-        return answer(&env, error(format_args!("document not found: {document_id}")));
-    };
-    engine.set_tool(request.tool);
-    if let Some(style) = request.style {
-        engine.set_style(style);
-    }
-    if let Some(milliseconds) = request.palm_rejection_ms {
-        engine.set_palm_rejection_ms(milliseconds);
-    }
-    answer(&env, r#"{"ok":true}"#.to_string())
+    let value = set_tool_style_json(workspace, &document_id, &json);
+    answer(&env, value)
 }
 
 /// `writing_workspace_handle_pointer_event_json`.

@@ -85,8 +85,7 @@ impl WritingEngine {
                 // line. Anything that doesn't clearly read as a rectangle keeps the
                 // existing straight-line behavior unchanged — this only ever adds a
                 // new outcome, never removes the old one. Conservative confidence
-                // gate (0.82) is fixed: there is no stored preference or engine-state
-                // field wiring it up to be configured (see former ShapeToolOptions).
+                // gate (0.82), fixed: nothing configures it.
                 const SHAPE_CONFIDENCE_THRESHOLD: f32 = 0.82;
                 let normalized_rectangle = fit_shape(builder.points())
                     .filter(|model| {

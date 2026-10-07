@@ -1,14 +1,11 @@
 use std::os::raw::c_char;
 
 use crate::engine::workspace_engine::{PageViewRequest, WorkspaceEngine};
+use crate::ffi::{error_json, set_tool_style_json};
 use crate::input::input_event::InputEvent;
 use crate::search::search_index::SearchQuery;
-use crate::stroke::stroke_style::StrokeStyle;
-use crate::tool::tool_type::ToolType;
 
-use super::support::{
-    error_json, guard_string, read_optional_c_string, result_string_to_c, string_to_c,
-};
+use super::support::{guard_string, read_optional_c_string, result_string_to_c, string_to_c};
 
 #[no_mangle]
 pub extern "C" fn writing_workspace_create() -> *mut WorkspaceEngine {
@@ -47,7 +44,7 @@ pub unsafe extern "C" fn writing_workspace_open_new_document(
             unsafe { read_optional_c_string(title) }.unwrap_or_else(|| "Untitled".to_string());
         match workspace.open_new_document(document_id, title, width, height) {
             Ok(()) => string_to_c(r#"{"ok":true}"#.to_string()),
-            Err(error) => string_to_c(error_json(&error.to_string())),
+            Err(error) => string_to_c(error_json(error)),
         }
     })
 }
@@ -131,32 +128,6 @@ pub unsafe extern "C" fn writing_workspace_search_all_json(
     })
 }
 
-/// The body of `writing_workspace_set_tool_style_json`.
-///
-/// A whole `StrokeStyle` when one is sent, not the Tauri command's colour/width
-/// plus a fistful of optional overrides: those overrides exist because Tauri
-/// commands take named arguments and InkDesk's toolbar wants to nudge one field,
-/// and the per-tool presets they start from (`style_for_tool`) are that shell's
-/// UI policy, not the engine's. A C caller sends the style it wants.
-#[derive(serde::Deserialize)]
-struct ToolStyleRequest {
-    tool: ToolType,
-    /// Optional, and absent is the common case: it means "whatever `set_tool`
-    /// alone would have given me", i.e. this tool's engine defaults. Requiring
-    /// it made every embedder carry a copy of those defaults — a table it could
-    /// only get right by reading engine source, and getting one wrong drew
-    /// believable ink that was not the engine's (canvases/csharp-wpf shipped
-    /// pen's preset as the fountain pen's and the parity check reported it as a
-    /// colour and coverage drift). The engine owns the defaults; a host that has
-    /// no opinion should not have to restate them.
-    #[serde(default)]
-    style: Option<StrokeStyle>,
-    /// Optional, because it is a per-device host preference on a different
-    /// schedule from the toolbar — absent means "leave it alone", not "zero it".
-    #[serde(default)]
-    palm_rejection_ms: Option<u32>,
-}
-
 /// Push the active tool and its style, the one thing this ABI had no way to say.
 ///
 /// `InputEvent::tool_type` has been informational since v2-3 (CONTRACT.md,
@@ -207,20 +178,6 @@ pub unsafe extern "C" fn writing_workspace_set_tool_style_json(
         let Some(json) = (unsafe { read_optional_c_string(json) }) else {
             return string_to_c(error_json("null json"));
         };
-        let request = match serde_json::from_str::<ToolStyleRequest>(&json) {
-            Ok(request) => request,
-            Err(error) => return string_to_c(error_json(&error.to_string())),
-        };
-        let Some(engine) = workspace.engine_mut(&document_id) else {
-            return string_to_c(error_json(&format!("document not found: {document_id}")));
-        };
-        engine.set_tool(request.tool);
-        if let Some(style) = request.style {
-            engine.set_style(style);
-        }
-        if let Some(milliseconds) = request.palm_rejection_ms {
-            engine.set_palm_rejection_ms(milliseconds);
-        }
-        string_to_c(r#"{"ok":true}"#.to_string())
+        string_to_c(set_tool_style_json(workspace, &document_id, &json))
     })
 }

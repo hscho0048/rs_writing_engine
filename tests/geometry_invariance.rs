@@ -146,7 +146,7 @@ fn base_stroke_points() -> Vec<(f32, f32, f32, u64)> {
 
 // D guard: every event carries fixed nonzero tilt, so a tilt-affects-width
 // change shows up here. `pencil`/`fountain_pen` set `tilt_enabled: true` in
-// their own tool defaults (pencil_tool.rs / fountain_pen_tool.rs) — not from
+// their own tool defaults (`WritingEngine::default_style_for_tool`) — not from
 // any host/user setting — so their snapshots already include tilt-driven
 // width; that is pre-existing engine behaviour this harness pins, and it is
 // an input to Workstream D's audit, not something to fix or mask here.
@@ -431,11 +431,10 @@ fn committed_geometry_matches_snapshot() {
 /// same six sequences and fixed 25°/8° tilt. A separate fixture, so the default
 /// (dynamics off) `committed.json` stays byte-identical.
 fn tilt_dynamics_snapshot() -> String {
-    use writing_engine::tool::{fountain_pen_tool, pencil_tool};
     let mut cases = Vec::new();
     for (tool_name, tool, mut style) in [
-        ("fountain_pen", ToolType::FountainPen, fountain_pen_tool::default_style()),
-        ("pencil", ToolType::Pencil, pencil_tool::default_style()),
+        ("fountain_pen", ToolType::FountainPen, WritingEngine::default_style_for_tool(&ToolType::FountainPen)),
+        ("pencil", ToolType::Pencil, WritingEngine::default_style_for_tool(&ToolType::Pencil)),
     ] {
         style.tilt_enabled = true;
         style.tilt_dynamics = true;

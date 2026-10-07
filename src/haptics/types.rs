@@ -31,14 +31,12 @@ impl HapticTool {
     }
 }
 
-/// Short interaction pulses for UI actions (tool select, undo, save, ...).
+/// Short interaction pulses for UI actions (undo, save, ...).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HapticEvent {
-    ToolSelect,
     Click,
     Success,
     Error,
-    ShapeSnap,
     UndoComplete,
     RedoComplete,
     SaveSuccess,
@@ -49,9 +47,7 @@ pub enum HapticEvent {
 impl HapticEvent {
     pub fn waveform(self) -> HapticWaveform {
         match self {
-            HapticEvent::ToolSelect | HapticEvent::Click | HapticEvent::ShapeSnap => {
-                HapticWaveform::Click
-            }
+            HapticEvent::Click => HapticWaveform::Click,
             HapticEvent::Success
             | HapticEvent::UndoComplete
             | HapticEvent::RedoComplete
@@ -65,8 +61,8 @@ impl HapticEvent {
     /// Whether this pulse is allowed to cut active continuous inking feedback.
     /// SimpleHaptics plays one feedback at a time, so a one-shot pulse replaces
     /// (chops) a running continuous waveform. Only serious attention/failure
-    /// events earn that interruption; routine pulses (tool select, click,
-    /// success, undo/redo/save success, shape snap) are suppressed mid-stroke
+    /// events earn that interruption; routine pulses (click, success,
+    /// undo/redo/save success) are suppressed mid-stroke
     /// so the writing texture stays smooth.
     pub fn may_interrupt_continuous(self) -> bool {
         matches!(

@@ -23,9 +23,8 @@
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::engine::workspace_engine::{PageViewRequest, WorkspaceEngine};
+use crate::ffi::{error_json as error, set_tool_style_json};
 use crate::input::input_event::InputEvent;
-use crate::stroke::stroke_style::StrokeStyle;
-use crate::tool::tool_type::ToolType;
 
 /// A workspace, held by JS as an opaque object rather than a pointer.
 ///
@@ -35,21 +34,6 @@ use crate::tool::tool_type::ToolType;
 #[wasm_bindgen]
 pub struct Workspace {
     inner: WorkspaceEngine,
-}
-
-/// The same `{"tool", "style"?, "palm_rejection_ms"?}` body the C ABI takes.
-#[derive(serde::Deserialize)]
-struct ToolStyleRequest {
-    tool: ToolType,
-    #[serde(default)]
-    style: Option<StrokeStyle>,
-    #[serde(default)]
-    palm_rejection_ms: Option<u32>,
-}
-
-/// `{"error": "…"}`, the shape every string-returning C export answers with.
-fn error(message: impl std::fmt::Display) -> String {
-    serde_json::json!({ "error": message.to_string() }).to_string()
 }
 
 fn ok() -> String {
@@ -86,21 +70,7 @@ impl Workspace {
     /// means that tool's engine defaults — see CONTRACT.md, "Active tool".
     #[wasm_bindgen(js_name = setToolStyleJson)]
     pub fn set_tool_style_json(&mut self, document_id: &str, json: &str) -> String {
-        let request = match serde_json::from_str::<ToolStyleRequest>(json) {
-            Ok(request) => request,
-            Err(problem) => return error(problem),
-        };
-        let Some(engine) = self.inner.engine_mut(document_id) else {
-            return error(format_args!("document not found: {document_id}"));
-        };
-        engine.set_tool(request.tool);
-        if let Some(style) = request.style {
-            engine.set_style(style);
-        }
-        if let Some(milliseconds) = request.palm_rejection_ms {
-            engine.set_palm_rejection_ms(milliseconds);
-        }
-        ok()
+        set_tool_style_json(&mut self.inner, document_id, json)
     }
 
     /// `writing_workspace_handle_pointer_event_json`: one `InputEvent` in, one

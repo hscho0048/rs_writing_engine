@@ -2,11 +2,10 @@
 //! layer, undo, lasso selection, move/scale/delete/cut and page rotation.
 
 use writing_engine::render::render_layer::RenderLayerKind;
-use writing_engine::storage::deserializer::from_json;
 use writing_engine::storage::page_data::ImageItem;
 use writing_engine::stroke::stroke::Stroke;
 use writing_engine::{
-    InputEvent, InputEventType, PointerType, RenderPacket, ToolType, WritingEngine,
+    DocumentData, InputEvent, InputEventType, PointerType, RenderPacket, ToolType, WritingEngine,
 };
 
 const PAGE: &str = "page_001";
@@ -106,15 +105,15 @@ fn document_without_images_round_trips_byte_identically() {
     draw(&mut engine, &[(10.0, 10.0), (50.0, 50.0), (90.0, 20.0)]);
     let json = engine.save_document_json().unwrap();
     assert!(!json.contains("\"images\""));
-    let reloaded = from_json(&json).unwrap();
+    let reloaded = serde_json::from_str::<DocumentData>(&json).unwrap();
     assert_eq!(
-        writing_engine::storage::serializer::to_json(&reloaded).unwrap(),
+        serde_json::to_string(&reloaded).unwrap(),
         json
     );
 
     engine.add_image(PAGE, image("image_1", 1.0, 2.0, 3.0, 4.0));
     let json = engine.save_document_json().unwrap();
-    let reloaded = from_json(&json).unwrap();
+    let reloaded = serde_json::from_str::<DocumentData>(&json).unwrap();
     assert_eq!(reloaded.get_page(PAGE).unwrap().images, images(&engine));
 }
 
@@ -277,7 +276,6 @@ fn full_page_packets_list_image_items_first() {
     engine.add_image(PAGE, image("image_1", 1.0, 2.0, 3.0, 4.0));
     for packet in [
         engine.render_page(PAGE),
-        engine.render_current_page(),
         engine.set_current_page(PAGE),
     ] {
         assert!(packet.full_redraw);
@@ -531,6 +529,6 @@ fn saved_document_json_is_compact() {
     // Compact serde_json: no pretty-print newlines or "key": value spacing.
     assert!(!json.contains('\n'), "document JSON must be compact");
     assert!(!json.contains("\": "), "document JSON must be compact");
-    let reloaded = from_json(&json).unwrap();
-    assert_eq!(writing_engine::storage::serializer::to_json(&reloaded).unwrap(), json);
+    let reloaded = serde_json::from_str::<DocumentData>(&json).unwrap();
+    assert_eq!(serde_json::to_string(&reloaded).unwrap(), json);
 }

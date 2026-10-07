@@ -34,11 +34,6 @@ impl WritingEngine {
                 page_id,
                 strokes,
                 indices,
-            }
-            | Command::ClearPage {
-                page_id,
-                strokes,
-                indices,
             } => self.restore_deleted_strokes(page_id, strokes, indices),
             Command::ReplaceStroke {
                 page_id,
@@ -109,7 +104,6 @@ impl WritingEngine {
             Command::UpdateImage {
                 page_id, before, ..
             } => self.set_image(page_id, before),
-            _ => self.empty_current_page_packet(),
         }
     }
 
@@ -248,9 +242,6 @@ impl WritingEngine {
             }
             Command::DeleteStroke {
                 page_id, strokes, ..
-            }
-            | Command::ClearPage {
-                page_id, strokes, ..
             } => {
                 let ids: Vec<String> = strokes
                     .iter()
@@ -330,7 +321,6 @@ impl WritingEngine {
                 page_id, images, ..
             } => self.remove_images(page_id, images),
             Command::UpdateImage { page_id, after, .. } => self.set_image(page_id, after),
-            _ => self.empty_current_page_packet(),
         }
     }
 }

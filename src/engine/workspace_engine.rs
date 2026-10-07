@@ -1,14 +1,12 @@
 use std::collections::HashMap;
 
 use crate::input::input_event::InputEvent;
-use crate::pdf::pdf_export_model::PdfExportOptions;
 use crate::render::render_packet::RenderPacket;
-use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::{SearchQuery, SearchResult};
 use crate::storage::document_data::DocumentData;
 
 pub use super::workspace_types::{
-    PageRenderResult, PageViewRequest, WorkspaceDocumentInfo, WorkspaceError, WorkspaceSearchResult,
+    PageRenderResult, PageViewRequest, WorkspaceError, WorkspaceSearchResult,
 };
 use super::writing_engine::WritingEngine;
 
@@ -55,12 +53,6 @@ impl WorkspaceEngine {
         Ok(())
     }
 
-    pub fn open_document_json(&mut self, json: &str) -> Result<(), WorkspaceError> {
-        let document: DocumentData = serde_json::from_str(json)
-            .map_err(|error| WorkspaceError::InvalidDocumentJson(error.to_string()))?;
-        self.open_document(document)
-    }
-
     pub fn close_document(&mut self, document_id: &str) -> Result<DocumentData, WorkspaceError> {
         let engine = self
             .documents
@@ -88,26 +80,6 @@ impl WorkspaceEngine {
         let mut ids: Vec<String> = self.documents.keys().cloned().collect();
         ids.sort();
         ids
-    }
-
-    pub fn document_infos(&self) -> Vec<WorkspaceDocumentInfo> {
-        let mut infos: Vec<WorkspaceDocumentInfo> = self
-            .documents
-            .iter()
-            .map(|(document_id, engine)| WorkspaceDocumentInfo {
-                document_id: document_id.clone(),
-                title: engine.document().title.clone(),
-                page_count: engine
-                    .document()
-                    .pages
-                    .iter()
-                    .filter(|page| !page.is_deleted)
-                    .count(),
-                current_page_id: engine.current_page_id().to_string(),
-            })
-            .collect();
-        infos.sort_by(|left, right| left.document_id.cmp(&right.document_id));
-        infos
     }
 
     pub fn engine(&self, document_id: &str) -> Option<&WritingEngine> {
@@ -206,16 +178,6 @@ impl WorkspaceEngine {
             .collect()
     }
 
-    pub fn apply_ocr_result(
-        &mut self,
-        document_id: &str,
-        result: OcrResult,
-    ) -> Result<(), WorkspaceError> {
-        let engine = self.engine_mut_or_err(document_id)?;
-        engine.apply_ocr_result(result);
-        Ok(())
-    }
-
     pub fn search_document(
         &self,
         document_id: &str,
@@ -240,19 +202,5 @@ impl WorkspaceEngine {
         }
         results.sort_by(WorkspaceSearchResult::rank_order);
         results
-    }
-
-    pub fn export_pdf(
-        &self,
-        document_id: &str,
-        options: PdfExportOptions,
-    ) -> Result<Vec<u8>, WorkspaceError> {
-        let engine = self.engine_or_err(document_id)?;
-        Ok(engine.export_pdf(options)?)
-    }
-
-    pub fn save_document_json(&self, document_id: &str) -> Result<String, WorkspaceError> {
-        let engine = self.engine_or_err(document_id)?;
-        Ok(engine.save_document_json()?)
     }
 }

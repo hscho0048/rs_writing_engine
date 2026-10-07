@@ -117,7 +117,7 @@ impl WritingEngine {
     }
 
     /// Point `current_page_id` at the first visible page when it no longer
-    /// resolves (same rule `soft_delete_page` has always used).
+    /// resolves (same rule soft delete has always used).
     pub(super) fn settle_current_page(&mut self) {
         let still_visible = self
             .current_document
@@ -140,6 +140,7 @@ impl WritingEngine {
             return self.empty_current_page_packet();
         };
         self.current_page_id = page_id.to_string();
+        // Inline, not bump_revision(): `page` still borrows current_document.
         self.revision = self.revision.saturating_add(1);
         let revision = self.revision;
         RenderPacket::full_page_of(page, revision)
@@ -201,11 +202,7 @@ impl WritingEngine {
             }
         }
         let count = commands.len();
-        match count {
-            0 => {}
-            1 => self.undo_redo_manager.record(commands.pop().expect("one command")),
-            _ => self.undo_redo_manager.record(Command::Batch { commands }),
-        }
+        self.undo_redo_manager.record_all(commands);
         count
     }
 
@@ -230,18 +227,8 @@ impl WritingEngine {
         Some(())
     }
 
-    /// Soft delete (flag only, slot kept) — recorded, so it is undoable.
-    pub fn soft_delete_page(&mut self, page_id: &str) -> bool {
-        let deleted = self.mark_page_deleted(page_id);
-        if deleted {
-            self.undo_redo_manager.record(Command::DeletePage {
-                page_id: page_id.to_string(),
-            });
-        }
-        deleted
-    }
-
-    /// The flag flip behind `soft_delete_page`, unrecorded — shared with redo.
+    /// The flag flip behind `soft_delete_pages` (flag only, slot kept),
+    /// unrecorded — shared with redo.
     pub(super) fn mark_page_deleted(&mut self, page_id: &str) -> bool {
         let deleted = self
             .current_document
@@ -259,7 +246,7 @@ impl WritingEngine {
         deleted
     }
 
-    /// Mirror of `soft_delete_page`: flips the flag back without moving the
+    /// Mirror of `soft_delete_pages`: flips the flag back without moving the
     /// page, so its position among ALL pages — and therefore the physical PDF
     /// page mapping — is preserved. Returns false for unknown ids and for
     /// pages that are not deleted, which makes repeated restores safe.
@@ -350,15 +337,6 @@ impl WritingEngine {
         Some((from_visible, to_visible))
     }
 
-    pub fn render_current_page(&mut self) -> RenderPacket {
-        let Some(page) = self.current_document.get_page(&self.current_page_id) else {
-            return self.empty_current_page_packet();
-        };
-        self.revision = self.revision.saturating_add(1);
-        let revision = self.revision;
-        RenderPacket::full_page_of(page, revision)
-    }
-
     /// Renders an arbitrary page WITHOUT changing the current page. Use this for
     /// read-only rendering so displaying a page can't silently move navigation
     /// state (unlike `set_current_page`).
@@ -369,6 +347,7 @@ impl WritingEngine {
             // the current page's identity into another page's render slot.
             return self.empty_packet(page_id.to_string());
         };
+        // Inline, not bump_revision(): `page` still borrows current_document.
         self.revision = self.revision.saturating_add(1);
         let revision = self.revision;
         RenderPacket::full_page_of(page, revision)

@@ -20,6 +20,16 @@ impl UndoRedoManager {
         self.trim_undo();
     }
 
+    /// Record `commands` as one undo step: a lone command as itself, several
+    /// wrapped in a `Batch`, none not at all.
+    pub fn record_all(&mut self, mut commands: Vec<Command>) {
+        match commands.len() {
+            0 => {}
+            1 => self.record(commands.pop().expect("one command")),
+            _ => self.record(Command::Batch { commands }),
+        }
+    }
+
     pub fn pop_undo(&mut self) -> Option<Command> {
         self.undo_stack.pop()
     }

@@ -3,14 +3,15 @@ use std::os::raw::c_char;
 use std::ptr;
 
 use crate::engine::writing_engine::WritingEngine;
+use crate::ffi::error_json;
 use crate::input::input_event::InputEvent;
 use crate::pdf::pdf_export_model::PdfExportOptions;
 use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::SearchQuery;
 
 use super::support::{
-    error_json, guard_bytes, guard_ptr, guard_string, read_optional_c_string, result_string_to_c,
-    string_to_c, vec_to_ffi_bytes, FfiBytes,
+    guard_bytes, guard_ptr, guard_string, read_optional_c_string, result_string_to_c, string_to_c,
+    vec_to_ffi_bytes, FfiBytes,
 };
 
 /// # Safety
@@ -136,7 +137,7 @@ pub unsafe extern "C" fn writing_engine_apply_ocr_result_json(
                 engine.apply_ocr_result(result);
                 string_to_c(r#"{"ok":true}"#.to_string())
             }
-            Err(error) => string_to_c(error_json(&error.to_string())),
+            Err(error) => string_to_c(error_json(error)),
         }
     })
 }

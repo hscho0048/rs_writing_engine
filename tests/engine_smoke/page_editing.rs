@@ -84,7 +84,7 @@ fn add_page_is_undoable_and_redoable() {
 fn soft_delete_is_undoable_and_redoable() {
     let mut engine = WritingEngine::from_document(three_page_document());
 
-    assert!(engine.soft_delete_page("page_002"));
+    assert_eq!(engine.soft_delete_pages(&["page_002".to_string()]), 1);
     assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_003"]);
     assert!(engine.can_undo(), "soft delete must be recorded");
 
@@ -99,7 +99,7 @@ fn soft_delete_is_undoable_and_redoable() {
 #[test]
 fn restore_page_is_undoable_and_redo_never_replays_a_stale_delete() {
     let mut engine = WritingEngine::from_document(three_page_document());
-    assert!(engine.soft_delete_page("page_003"));
+    assert_eq!(engine.soft_delete_pages(&["page_003".to_string()]), 1);
     assert!(engine.restore_page("page_003"), "user restore button");
     assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
 
@@ -119,7 +119,7 @@ fn restore_page_is_undoable_and_redo_never_replays_a_stale_delete() {
 #[test]
 fn add_page_reviving_a_deleted_id_records_a_restore() {
     let mut engine = WritingEngine::from_document(three_page_document());
-    assert!(engine.soft_delete_page("page_003"));
+    assert_eq!(engine.soft_delete_pages(&["page_003".to_string()]), 1);
     engine.add_page("page_003", 720.0, 960.0); // legacy ensure path revives it
     assert_eq!(visible_page_ids(&engine), vec!["page_001", "page_002", "page_003"]);
     assert_eq!(page_ids(&engine).len(), 3, "revive keeps the physical page — no duplicate");

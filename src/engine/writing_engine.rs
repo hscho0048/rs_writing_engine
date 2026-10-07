@@ -68,7 +68,6 @@ pub struct WritingEngine {
     search_index: SearchIndex,
     pointer_state: PointerState,
     revision: u64,
-    is_gesture_mode: bool,
     /// Host input preference, pushed once (v2-3). See `TouchBlocker::classify`.
     palm_rejection_ms: u32,
     /// Scribble-to-erase toggle (default on). See `eraser::scribble` and

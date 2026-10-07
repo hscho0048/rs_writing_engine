@@ -7,6 +7,7 @@ use crate::eraser::eraser_engine::EraserEngine;
 use crate::eraser::hit_test::{sample_eraser_path, stroke_intersects_circle};
 use crate::geometry::{Point, Rect};
 use crate::storage::page_data::PageData;
+use crate::stroke::stroke_metrics::bounding_box;
 use crate::stroke::stroke_point::StrokePoint;
 use crate::tool::tool_type::ToolType;
 
@@ -28,7 +29,7 @@ pub fn is_scribble(points: &[StrokePoint]) -> bool {
 
     let pts: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
     let bbox = Rect::from_points(&pts);
-    let diagonal = (bbox.width * bbox.width + bbox.height * bbox.height).sqrt();
+    let diagonal = bbox.diagonal();
     if diagonal < MIN_DIAGONAL {
         return false;
     }
@@ -140,8 +141,7 @@ pub fn scribble_targets(page: &PageData, points: &[StrokePoint], width: f32) -> 
         return Vec::new();
     }
 
-    let scribble_points: Vec<Point> = points.iter().map(|p| Point::new(p.x, p.y)).collect();
-    let scribble_bbox = Rect::from_points(&scribble_points);
+    let scribble_bbox = bounding_box(points);
 
     // A scribble densifies into thousands of centres, and the plain hit test
     // ran every candidate stroke against all of them. Same result, less work:
@@ -365,14 +365,7 @@ mod tests {
         // Same shape as `zigzag_is_a_scribble`, scaled down to a ~5-unit bbox
         // diagonal (< the 8-unit minimum) — too small to be a deliberate erase.
         let full = zigzag(10, 60.0, 3.0, 3.0, 1.0);
-        let full_bbox = Rect::from_points(
-            &full
-                .iter()
-                .map(|p| Point::new(p.x, p.y))
-                .collect::<Vec<_>>(),
-        );
-        let full_diagonal =
-            (full_bbox.width * full_bbox.width + full_bbox.height * full_bbox.height).sqrt();
+        let full_diagonal = bounding_box(&full).diagonal();
         let scale = 5.0 / full_diagonal;
         let points = zigzag(10, 60.0, 3.0, 3.0, scale);
         assert!(!is_scribble(&points));
@@ -405,7 +398,7 @@ mod tests {
     /// text and containment filters applied after the hit test.
     fn reference_targets(page: &PageData, points: &[StrokePoint], width: f32) -> Vec<usize> {
         let radius = width / 2.0 + 2.0;
-        let bbox = Rect::from_points(&points.iter().map(|p| Point::new(p.x, p.y)).collect::<Vec<_>>());
+        let bbox = bounding_box(points);
         EraserEngine { radius }
             .hit_indices_along_path(page, &centres_of(points, radius))
             .into_iter()
@@ -418,7 +411,7 @@ mod tests {
     /// radius cell, tested at the plain radius.
     fn lossy_grid_targets(page: &PageData, points: &[StrokePoint], width: f32) -> Vec<usize> {
         let radius = width / 2.0 + 2.0;
-        let bbox = Rect::from_points(&points.iter().map(|p| Point::new(p.x, p.y)).collect::<Vec<_>>());
+        let bbox = bounding_box(points);
         EraserEngine { radius }
             .hit_indices_along_path(page, &cell_representatives(&centres_of(points, radius), radius))
             .into_iter()
@@ -466,7 +459,7 @@ mod tests {
         let width = 4.0;
         let radius = width / 2.0 + 2.0;
         let scribble = zigzag(10, 40.0, 8.0, 1.0, 1.0);
-        let bbox = Rect::from_points(&scribble.iter().map(|p| Point::new(p.x, p.y)).collect::<Vec<_>>());
+        let bbox = bounding_box(&scribble);
         let centres = centres_of(&scribble, radius);
         let representatives = cell_representatives(&centres, radius);
         // A 1-wide dash (eraser reach radius + 0.5) just inside the reach of some

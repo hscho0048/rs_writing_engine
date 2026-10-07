@@ -91,12 +91,7 @@ impl WritingEngine {
             return self.selection_packet_for_page(page_id);
         }
 
-        let command = if commands.len() == 1 {
-            commands.remove(0)
-        } else {
-            Command::Batch { commands }
-        };
-        self.undo_redo_manager.record(command);
+        self.undo_redo_manager.record_all(commands);
 
         let revision = self.bump_revision();
         let page = self

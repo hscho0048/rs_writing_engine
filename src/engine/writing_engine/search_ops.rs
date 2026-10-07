@@ -31,10 +31,6 @@ impl WritingEngine {
             .collect();
     }
 
-    pub fn search_handwriting(&self, text: &str) -> Vec<SearchResult> {
-        self.search_index.search_text(text)
-    }
-
     pub fn search_handwriting_with_query(&self, query: SearchQuery) -> Vec<SearchResult> {
         self.search_index.search(&query)
     }

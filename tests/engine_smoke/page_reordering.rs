@@ -80,7 +80,7 @@ fn reorder_page_rejects_unknown_or_deleted_and_leaves_order() {
     let mut engine = WritingEngine::from_document(document);
 
     assert!(!engine.reorder_page("page_999", 0), "unknown id is a no-op");
-    assert!(engine.soft_delete_page("page_002"));
+    assert_eq!(engine.soft_delete_pages(&["page_002".to_string()]), 1);
     assert!(
         !engine.reorder_page("page_002", 0),
         "a soft-deleted page cannot be reordered"
@@ -228,7 +228,7 @@ fn reorder_undo_with_interleaved_soft_deleted_page() {
     document.pages.push(PageData::new("page_002", 720.0, 960.0));
     document.pages.push(PageData::new("page_003", 720.0, 960.0));
     let mut engine = WritingEngine::from_document(document);
-    assert!(engine.soft_delete_page("page_x"));
+    assert_eq!(engine.soft_delete_pages(&["page_x".to_string()]), 1);
 
     assert!(engine.reorder_page("page_001", 2));
     assert_eq!(
