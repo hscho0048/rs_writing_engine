@@ -6,3 +6,4 @@ pub mod pdf_export_model;
 pub mod pdf_importer;
 pub mod pdf_text_extractor;
 pub mod pdf_writer;
+mod svg_path;

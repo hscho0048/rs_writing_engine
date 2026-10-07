@@ -1,5 +1,6 @@
 use std::fmt;
 
+use crate::render::render_item::RenderItem;
 use crate::search::handwriting_index::HandwritingIndexEntry;
 use crate::storage::document_data::DocumentData;
 use crate::storage::page_data::PageData;
@@ -12,6 +13,7 @@ use super::annotations::{
 use super::page_template::append_template;
 use super::pdf_builder::PdfBuilder;
 use super::pdf_export_model::PdfExportOptions;
+use super::svg_path::append_svg_path;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PdfExportError {
@@ -225,6 +227,36 @@ fn append_stroke(
         "/GSNormal"
     };
 
+    // The same geometry the app draws: a filled pressure-width ribbon (plus its
+    // round joins) or a smooth centreline, from the engine's ink builders.
+    // Strokes without one (shapes) keep the constant-width polyline below.
+    let item = RenderItem::from_stroke(stroke, false);
+    if let Some(d) = item.path_d.as_deref() {
+        let mut path = String::new();
+        let joins = if item.path_fill {
+            item.path_joins.as_deref().unwrap_or("")
+        } else {
+            ""
+        };
+        if append_svg_path(&mut path, d, page.height)
+            && append_svg_path(&mut path, joins, page.height)
+        {
+            let (red, green, blue) = (pdf_number(red), pdf_number(green), pdf_number(blue));
+            content.push_str("q\n");
+            if item.path_fill {
+                content.push_str(&format!(
+                    "{graphics_state} gs\n{red} {green} {blue} rg\n{path}f\nQ\n"
+                ));
+            } else {
+                let width = pdf_number(stroke.style.width.max(0.75));
+                content.push_str(&format!(
+                    "{graphics_state} gs\n{red} {green} {blue} RG\n{width} w\n1 J\n1 j\n{path}S\nQ\n"
+                ));
+            }
+            return;
+        }
+    }
+
     content.push_str("q\n");
     content.push_str(&format!(
         "{graphics_state} gs\n{} {} {} RG\n{} w\n1 J\n1 j\n",
@@ -324,6 +356,77 @@ mod tests {
         let mut blank = String::new();
         append_template(&mut blank, page, "pdf");
         assert!(blank.is_empty(), "unknown template draws nothing");
+    }
+
+    #[test]
+    fn ink_exports_as_the_vector_geometry_the_app_draws() {
+        use crate::stroke::stroke_point::StrokePoint;
+        use crate::stroke::stroke_style::StrokeStyle;
+
+        let page = &DocumentData::new("doc", "Ink", 720.0, 960.0).pages[0];
+        let points = |pressures: &[f32]| -> Vec<StrokePoint> {
+            pressures
+                .iter()
+                .enumerate()
+                .map(|(index, pressure)| {
+                    let mut point = StrokePoint::new(
+                        20.0 + index as f32 * 12.0,
+                        40.0 + (index % 3) as f32 * 6.0,
+                        index as u64,
+                    );
+                    point.pressure = *pressure;
+                    point
+                })
+                .collect()
+        };
+        let mut style = StrokeStyle::pen("#111111", 4.0);
+        style.pressure_enabled = true;
+        let pen = Stroke::new(
+            "s1".into(),
+            page.page_id.clone(),
+            ToolType::Pen,
+            style,
+            points(&[0.2, 0.5, 0.9, 1.0, 0.6, 0.3, 0.1]),
+            0,
+        );
+        let mut pen_content = String::new();
+        append_stroke(&mut pen_content, page, &pen, &PdfExportOptions::default());
+        // A pressure stroke is a FILLED ribbon with curved join discs, not a
+        // constant-width line.
+        assert!(
+            pen_content.contains(" rg\n") && pen_content.ends_with("f\nQ\n"),
+            "{pen_content}"
+        );
+        assert!(
+            pen_content.contains(" c\n"),
+            "joins are curves: {pen_content}"
+        );
+        assert!(
+            !pen_content.contains(" w\n"),
+            "no fixed line width: {pen_content}"
+        );
+
+        let highlighter = Stroke::new(
+            "s2".into(),
+            page.page_id.clone(),
+            ToolType::Highlighter,
+            StrokeStyle::highlighter("#ffee00", 14.0),
+            points(&[1.0, 1.0, 1.0, 1.0, 1.0]),
+            0,
+        );
+        let mut highlight_content = String::new();
+        append_stroke(
+            &mut highlight_content,
+            page,
+            &highlighter,
+            &PdfExportOptions::default(),
+        );
+        // Constant width stays a stroked centreline, now smoothed with curves.
+        assert!(
+            highlight_content.contains("14 w\n") && highlight_content.ends_with("S\nQ\n"),
+            "{highlight_content}"
+        );
+        assert!(highlight_content.contains(" c\n"), "{highlight_content}");
     }
 
     #[test]
