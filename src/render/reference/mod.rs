@@ -16,7 +16,7 @@
 //! | text layer              | skipped (see "What this does not define")                 |
 //! | one render point        | filled disc, radius `base_width / 2`                      |
 //! | lasso                   | skipped (marquee, not ink; the host themes it)            |
-//! | pencil                  | `PENCIL_FEATHER_LAYERS` ribbon stack, multiplied          |
+//! | pencil                  | ribbon built from points, filled nonzero, multiplied      |
 //! | fountain pen            | `path_d` filled nonzero, near-opaque alpha snapped to 1   |
 //! | highlighter             | `path_d` stroked, round caps and joins                    |
 //! | pen / ballpoint         | `path_d` + `path_joins` filled nonzero, or stroked        |
@@ -37,14 +37,13 @@
 //!   which the engine has or should have.
 //! * **The lasso marquee.** Dashed, and coloured from a live CSS custom property
 //!   (`--accent-cyan`) that changes with the host's theme. It is chrome, not ink.
-//! * **Pencil graphite grain.** The host masks the feather stack with a 1800px
+//! * **Pencil graphite grain.** The host masks the ribbon with a 1800px
 //!   paper-scan PNG (`frontend/assets/pencil_texture.png`), phase-anchored per
 //!   stroke from `RenderItem::grain_seed`. That is a raster asset living in the
 //!   host, not a filter this side can specify — so the reference draws the
-//!   ungrained stack, which is exactly the host's own branch for a tile that has
+//!   ungrained ribbon, which is exactly the host's own branch for a tile that has
 //!   not decoded yet. Everything the engine owns about pencil — the geometry,
-//!   the three feather scales and alphas, the multiply blend, the grain identity
-//!   — is defined here; the tile is not.
+//!   the multiply blend, the grain identity — is defined here; the tile is not.
 //!
 //! Wet previews are skipped outright: the host owns them by contract, and they
 //! carry no `path_d` to be authoritative about.
@@ -207,7 +206,7 @@ fn draw_ballpoint(
             d.to_string(),
             item.path_joins.as_deref().unwrap_or_default().to_string(),
         )),
-        None => variable_width_ribbon(points, ink.width, false)
+        None => variable_width_ribbon(points, ink.width)
             .map(|ribbon| (ribbon.d, ribbon.joins)),
     };
     let Some((d, joins)) = ribbon else {
@@ -268,44 +267,19 @@ fn draw_fountain_pen(
     }
 }
 
-/// The three nested ribbons whose alphas accumulate to a stepped ramp across the
-/// outer 40% of the half-width, so a pencil stroke dissolves at its edge instead
-/// of stopping at a vector boundary (`drawPencilCommitted`, ungrained branch).
-///
-/// The engine ships no `path_d` for pencil — its look is this stack under a
-/// host-owned grain mask — so the geometry is built here from `render_points`,
-/// through the same byte-gated builder the host uses.
+/// One full-width ribbon (`drawPencilCommitted`, ungrained branch), built from
+/// `render_points` through the same byte-gated builder the host uses.
 fn draw_pencil(pixmap: &mut Pixmap, points: &[InkPoint], ink: &Ink, transform: Transform) {
     let ribbon = if stroke_has_width_variation(points) {
-        variable_width_ribbon(points, ink.width, true)
+        variable_width_ribbon(points, ink.width)
     } else {
         None
     };
-    let Some(ribbon) = ribbon.filter(|ribbon| !ribbon.feather.is_empty()) else {
-        // Constant width (mouse, pressure off): no ribbon to scale, so the same
-        // feather comes from nesting the plain stroke at scaled widths.
-        for (scale, alpha) in crate::render::ink_path::PENCIL_FEATHER_LAYERS {
-            stroke_centreline(
-                pixmap,
-                &points_to_path(points),
-                ink.width * scale,
-                ink,
-                ink.opacity * alpha as f32,
-                transform,
-            );
-        }
-        return;
-    };
-    for layer in &ribbon.feather {
-        // Every layer composites its quads and discs before it fades, the way
-        // `<g opacity>` does on the SVG side.
-        fill_composited(
-            pixmap,
-            &[&layer.d, &layer.joins],
-            ink,
-            ink.opacity * layer.alpha as f32,
-            transform,
-        );
+    match ribbon {
+        // Quads and discs composite before the fade, the way `<g opacity>` does.
+        Some(ribbon) => fill_composited(pixmap, &[&ribbon.d, &ribbon.joins], ink, ink.opacity, transform),
+        // Constant width (mouse, pressure off): the plain stroke.
+        None => stroke_centreline(pixmap, &points_to_path(points), ink.width, ink, ink.opacity, transform),
     }
 }
 
@@ -542,31 +516,21 @@ mod tests {
         }
     }
 
-    // The reference builds pencil's feather stack from POINTS, not from the
-    // footprint path the engine now ships — which is what makes this a check
-    // rather than a tautology, and why the goldens do not move. It must still be
-    // three layers, not one flat fill, or the stroke ends at a hard vector edge.
+    // The reference builds pencil's ribbon from POINTS, not from the footprint
+    // path the engine ships — which is what makes this a check rather than a
+    // tautology.
     #[test]
-    fn pencil_is_a_feather_stack_over_the_footprint_the_engine_ships() {
+    fn pencil_covers_the_footprint_the_engine_ships() {
         let pencil = item(ToolType::Pencil, swell());
         let footprint = pencil.path_d.clone().expect("pencil ships its footprint");
         assert!(pencil.path_fill, "the footprint is a filled ribbon");
         let joins = pencil.path_joins.clone();
         let stack = render_page(&[pencil], 140.0, 60.0, 2.0);
 
-        // The outer layer is the widest and the faintest, so the stroke has to
-        // show partial coverage well below full alpha somewhere on its edge.
-        let alphas: Vec<u8> = stack
-            .pixels()
-            .iter()
-            .map(|pixel| pixel.alpha())
-            .filter(|alpha| *alpha > 0)
-            .collect();
-        assert!(alphas.iter().any(|alpha| *alpha < 120), "no feathered edge");
-        assert!(alphas.iter().any(|alpha| *alpha > 200), "no solid core");
+        assert!(stack.pixels().iter().any(|pixel| pixel.alpha() > 200), "no solid core");
 
         // "Where the ink is": filling the shipped footprint alone covers the
-        // same pixels the three-layer stack does. A host that draws the path and
+        // same pixels the reference ribbon does. A host that draws the path and
         // textures it from `grain_seed` is therefore inking the right region.
         let mut filled = Pixmap::new(stack.width(), stack.height()).expect("a pixmap");
         let mut paint = Paint {
@@ -589,7 +553,7 @@ mod tests {
         let drift = (footprint_px as f64 - stack_px as f64).abs() / stack_px as f64;
         assert!(
             drift <= 0.01,
-            "footprint covers {footprint_px}px, the feather stack {stack_px}px ({:.2}%)",
+            "footprint covers {footprint_px}px, the pencil ribbon {stack_px}px ({:.2}%)",
             drift * 100.0
         );
     }

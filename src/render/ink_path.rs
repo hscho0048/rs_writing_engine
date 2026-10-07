@@ -40,11 +40,6 @@ use super::ink_samples::{
 /// `FOUNTAIN_NIB_ANGLE`).
 pub const FOUNTAIN_NIB_ANGLE: f64 = -std::f64::consts::PI / 4.8;
 
-/// Pencil edge feather: three nested ribbons whose alphas accumulate to a
-/// stepped ramp across the outer 40% of the half-width (render-ribbon.js
-/// `PENCIL_FEATHER_LAYERS`).
-pub const PENCIL_FEATHER_LAYERS: [(f64, f64); 3] = [(1.00, 1.0 / 3.0), (0.80, 0.5), (0.60, 1.0)];
-
 const JOIN_ANGLE_COS_THRESHOLD: f64 = 0.995;
 
 /// Sample ceiling for the fountain nib ribbon.
@@ -86,15 +81,6 @@ impl From<&RenderPoint> for InkPoint {
 pub struct Ribbon {
     pub d: String,
     pub joins: String,
-    /// Pencil only: the same samples re-emitted at the feather layers' scales.
-    pub feather: Vec<FeatherLayer>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct FeatherLayer {
-    pub d: String,
-    pub joins: String,
-    pub alpha: f64,
 }
 
 fn clamp(value: f64, min: f64, max: f64) -> f64 {
@@ -332,9 +318,8 @@ fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String,
 
 /// Variable-width round stroke as a filled ribbon: resample, Chaikin-smooth,
 /// low-pass the widths, taper the ends, then emit the quad union plus its join
-/// discs. `feather` additionally re-emits the ribbon at the pencil layers'
-/// half-width scales. `None` when the stroke is too short to form a ribbon.
-pub fn variable_width_ribbon(points: &[InkPoint], width: f64, feather: bool) -> Option<Ribbon> {
+/// discs. `None` when the stroke is too short to form a ribbon.
+pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> {
     if points.len() < 2 {
         return None;
     }
@@ -407,27 +392,7 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64, feather: bool) -> 
     }
 
     let (d, joins) = ribbon_paths_from(&samples, &half_widths)?;
-    let feather_layers = if feather {
-        PENCIL_FEATHER_LAYERS
-            .iter()
-            .filter_map(|(scale, alpha)| {
-                let scaled: Vec<f64> = half_widths.iter().map(|half| half * scale).collect();
-                ribbon_paths_from(&samples, &scaled).map(|(d, joins)| FeatherLayer {
-                    d,
-                    joins,
-                    alpha: *alpha,
-                })
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    Some(Ribbon {
-        d,
-        joins,
-        feather: feather_layers,
-    })
+    Some(Ribbon { d, joins })
 }
 
 // --- tool dispatch ----------------------------------------------------------
@@ -483,22 +448,15 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
             }),
             None => stroked(&points),
         },
-        // Pencil takes the same arm, and produces the same bytes: its footprint
-        // is `PENCIL_FEATHER_LAYERS[0]`, the widest layer, whose scale is 1.00 —
-        // so `variable_width_ribbon`'s own `(d, joins)` and the outer layer it
-        // emits under `feather` are the same two strings from the same
-        // `ribbon_paths_from(&samples, &half_widths)` call. The engine ships the
-        // footprint; the two inner feather layers and the grain stay host-owned,
-        // described by `RenderItem::blend_mode` and `grain_seed`.
-        //
-        // Constant-width pencil falls back to the stroked centreline for the
-        // same reason pen does, and it is the same footprint the reference
-        // renderer draws there: its widest nested stroke is also at scale 1.00.
+        // Pencil takes the same arm and produces the same bytes: its footprint is
+        // its variable-width ribbon. The grain stays host-owned, described by
+        // `RenderItem::blend_mode` and `grain_seed`. Constant-width pencil falls
+        // back to the stroked centreline for the same reason pen does.
         ToolType::Pen | ToolType::Ballpoint | ToolType::Pencil => {
             if !stroke_has_width_variation(&points) {
                 return stroked(&points);
             }
-            match variable_width_ribbon(&points, base, false) {
+            match variable_width_ribbon(&points, base) {
                 Some(ribbon) => Some(InkPath {
                     d: ribbon.d,
                     joins: ribbon.joins,
@@ -523,9 +481,9 @@ mod tests {
 
     #[test]
     fn short_strokes_have_no_ribbon() {
-        assert!(variable_width_ribbon(&[point(0.0, 0.0, 2.0)], 2.0, false).is_none());
+        assert!(variable_width_ribbon(&[point(0.0, 0.0, 2.0)], 2.0).is_none());
         // Two coincident points travel no distance, so resampling yields one sample.
-        assert!(variable_width_ribbon(&[point(5.0, 5.0, 2.0), point(5.0, 5.0, 2.0)], 2.0, false).is_none());
+        assert!(variable_width_ribbon(&[point(5.0, 5.0, 2.0), point(5.0, 5.0, 2.0)], 2.0).is_none());
         assert_eq!(points_to_path(&[point(1.0, 1.0, 1.0)]), "");
     }
 
@@ -535,21 +493,6 @@ mod tests {
         assert!(stroke_has_width_variation(&[point(0.0, 0.0, 1.0), point(1.0, 0.0, 5.0)]));
         // Below max(0.35, max*0.06): 2.3 - 2.0 = 0.3.
         assert!(!stroke_has_width_variation(&[point(0.0, 0.0, 2.0), point(1.0, 0.0, 2.3)]));
-    }
-
-    #[test]
-    fn pencil_feather_emits_every_layer() {
-        let points = vec![
-            point(0.0, 0.0, 1.0),
-            point(10.0, 0.0, 3.0),
-            point(20.0, 4.0, 6.0),
-        ];
-        let ribbon = variable_width_ribbon(&points, 4.0, true).expect("ribbon");
-        assert_eq!(ribbon.feather.len(), PENCIL_FEATHER_LAYERS.len());
-        assert!(variable_width_ribbon(&points, 4.0, false)
-            .expect("ribbon")
-            .feather
-            .is_empty());
     }
 
     // An infinite coordinate makes `segment_end` infinite, and no finite number
@@ -620,20 +563,13 @@ mod tests {
         assert!(fountain.fill && fountain.joins.is_empty());
         assert!(build_ink_path(&ToolType::Eraser, 4.0, &varying).is_none());
 
-        // Pencil ships its FOOTPRINT — the widest feather layer, scale 1.00 —
-        // so a host knows where the graphite is and textures it from
-        // `grain_seed`. Byte-identical to the layer the reference renderer
-        // draws, because both come from one `ribbon_paths_from` call.
+        // Pencil ships its FOOTPRINT — its variable-width ribbon — so a host
+        // knows where the graphite is and textures it from `grain_seed`.
+        // Byte-identical to what the reference renderer draws.
         let pencil = build_ink_path(&ToolType::Pencil, 4.0, &varying).unwrap();
         assert!(pencil.fill && !pencil.joins.is_empty());
-        let outer = variable_width_ribbon(
-            &varying.iter().map(InkPoint::from).collect::<Vec<_>>(),
-            4.0,
-            true,
-        )
-        .expect("the same stroke builds a feathered ribbon");
-        let widest = &outer.feather[0];
-        assert_eq!(PENCIL_FEATHER_LAYERS[0].0, 1.00, "the widest layer is the footprint");
-        assert_eq!((pencil.d, pencil.joins), (widest.d.clone(), widest.joins.clone()));
+        let ribbon = variable_width_ribbon(&varying.iter().map(InkPoint::from).collect::<Vec<_>>(), 4.0)
+            .expect("the same stroke builds a ribbon");
+        assert_eq!((pencil.d, pencil.joins), (ribbon.d, ribbon.joins));
     }
 }

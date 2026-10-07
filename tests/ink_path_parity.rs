@@ -183,9 +183,8 @@ fn every_builder_matches_the_javascript_oracle_byte_for_byte() {
                     .unwrap_or_else(|| panic!("[{name}] expected a fountain ribbon"));
                 assert_eq!(actual, expected["path_d"].as_str().expect("path_d"), "[{name}] fountainRibbonPath");
             }
-            "variable_ribbon" | "feathered_ribbon" => {
-                let feathered = kind == "feathered_ribbon";
-                let ribbon = variable_width_ribbon(&points, width, feathered)
+            "variable_ribbon" => {
+                let ribbon = variable_width_ribbon(&points, width)
                     .unwrap_or_else(|| panic!("[{name}] expected a ribbon"));
                 assert_eq!(ribbon.d, expected["path_d"].as_str().expect("path_d"), "[{name}] ribbon d");
                 assert_eq!(
@@ -193,28 +192,13 @@ fn every_builder_matches_the_javascript_oracle_byte_for_byte() {
                     expected["path_joins"].as_str().expect("path_joins"),
                     "[{name}] ribbon joins"
                 );
-                if feathered {
-                    let layers = expected["feather"].as_array().expect("feather layers");
-                    assert_eq!(ribbon.feather.len(), layers.len(), "[{name}] feather layer count");
-                    for (index, (actual, golden)) in ribbon.feather.iter().zip(layers).enumerate() {
-                        assert_eq!(actual.d, golden["d"].as_str().expect("d"), "[{name}] feather[{index}] d");
-                        assert_eq!(
-                            actual.joins,
-                            golden["joins"].as_str().expect("joins"),
-                            "[{name}] feather[{index}] joins"
-                        );
-                        assert_eq!(actual.alpha, golden["alpha"].as_f64().expect("alpha"), "[{name}] feather[{index}] alpha");
-                    }
-                }
             }
             other => panic!("[{name}] unknown fixture kind {other}"),
         }
 
         // The dispatcher has to pick the same branch the frontend renderer does —
-        // for every ink tool, pencil included. Pencil ships its FOOTPRINT (the
-        // widest feather layer, scale 1.00), which is the same string the JS
-        // oracle already recorded as `path_d`: the feather stack the host draws
-        // on top of it is three re-emissions of these same samples.
+        // for every ink tool, pencil included. Pencil ships its FOOTPRINT (its
+        // ribbon), the same string the JS oracle recorded as `path_d`.
         let built = build_ink_path(&tool_of(tool), case["width"].as_f64().expect("width") as f32, &render_points(case));
         match built {
             Some(path) => {
@@ -243,7 +227,7 @@ fn corpus_covers_every_tool_and_branch() {
         let count = cases.iter().filter(|case| case["tool"] == tool).count();
         assert!(count >= 4, "{tool} needs at least 4 fixture strokes, has {count}");
     }
-    for kind in ["stroked_path", "fountain_ribbon", "variable_ribbon", "feathered_ribbon"] {
+    for kind in ["stroked_path", "fountain_ribbon", "variable_ribbon"] {
         assert!(
             cases.iter().any(|case| case["expected"]["kind"] == kind),
             "corpus never exercises the {kind} branch"

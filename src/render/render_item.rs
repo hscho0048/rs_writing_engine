@@ -461,8 +461,8 @@ mod tests {
         assert!(item.path_joins.is_none());
     }
 
-    // v2-2b: pencil appearance is host-rendered (feather stack under a grain
-    // mask), so the engine ships the grain identity rather than a path — and it
+    // v2-2b: pencil appearance is host-rendered (its ribbon under a grain mask),
+    // so the engine ships the grain identity rather than a path — and it
     // pins the blend mode, which the host used to special-case by tool name.
     #[test]
     fn pencil_ships_a_footprint_path_and_a_grain_descriptor() {
@@ -472,8 +472,7 @@ mod tests {
         let item = RenderItem::from_stroke(&stroke_with(ToolType::Pencil, style), false);
 
         // Every ink tool ships a path. Pencil's is the footprint — where the
-        // graphite is — and `grain_seed` says how to texture it; the two inner
-        // feather layers stay the host's to draw.
+        // graphite is — and `grain_seed` says how to texture it.
         assert!(item.path_fill, "the footprint is a filled ribbon");
         assert!(
             item.path_d.as_deref().is_some_and(|d| d.starts_with('M')),
