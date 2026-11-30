@@ -150,7 +150,7 @@ fn is_zero_u32(value: &u32) -> bool {
 /// The current PDF text reader. 2 = pdf.js in the frontend, laid out by
 /// position (plan §11.11); 1 = lopdf in Rust, which lost most word gaps;
 /// 0 = the byte scanner, which left Korean pages empty or garbled. Text stored
-/// by an older reader is read again once.
+/// by an older reader is read again once (`DocumentData::store_pdf_text`).
 pub const PDF_TEXT_READER: u32 = 2;
 
 /// Block id of the per-page search entry derived from a page's PDF text.
@@ -160,8 +160,9 @@ pub const PDF_TEXT_BLOCK_ID: &str = "pdf_text";
 impl DocumentData {
     /// Source-PDF page numbers (1-based, `PageData::source_pdf_page`) whose
     /// text the host should read: pages never read, and every page while the
-    /// note's text is from an older reader. Sorted, no repeats. Empty for a
-    /// note without PDF pages or with nothing left to read.
+    /// note's text is from an older reader (until the first store, see
+    /// `store_pdf_text`). Sorted, no repeats. Empty for a note without PDF
+    /// pages or with nothing left to read.
     pub fn pdf_pages_to_read(&self) -> Vec<u32> {
         let mut pages: Vec<u32> = self
             .pages
@@ -177,37 +178,50 @@ impl DocumentData {
     /// Stores the text the host read for source pages (`texts`: page number ->
     /// text) on every page still to read that shows one of them; others are
     /// left alone. Junk text (`looks_garbled`) is stored as `""`: read,
-    /// nothing there. Once no page is left to read, the note is stamped with
-    /// the current reader. Returns the search-index update of each page
-    /// written: its text, or an empty tombstone that drops what an older
-    /// reader indexed.
+    /// nothing there. Returns the search-index update of each page written:
+    /// its text, or an empty tombstone that drops what was indexed before.
+    ///
+    /// The first store into a note an older reader read stamps it with the
+    /// current reader and turns every other source page back to unread
+    /// (`None`), so reading goes on in batches and across opens from where it
+    /// stopped, and a page pdf.js cannot read is the only one read again (plan
+    /// §11.12 #2). The price: those pages' old text leaves search until they
+    /// are read again.
     pub fn store_pdf_text(&mut self, texts: &HashMap<u32, String>) -> Vec<OcrResult> {
-        let to_read = self.pdf_pages_to_read();
-        let old_reader = self.pdf_text_reader < PDF_TEXT_READER;
         let mut results = Vec::new();
-        for page in self.pages.iter_mut() {
-            let Some(text) = page
-                .source_pdf_page()
-                .filter(|_| old_reader || page.pdf_text.is_none())
-                .and_then(|number| texts.get(&number))
-            else {
+        if texts.is_empty() {
+            return results;
+        }
+        if self.pdf_text_reader < PDF_TEXT_READER {
+            self.pdf_text_reader = PDF_TEXT_READER;
+            for page in self.pages.iter_mut().filter(|page| page.source_pdf_page().is_some()) {
+                if page.pdf_text.take().is_some_and(|old| !old.trim().is_empty()) {
+                    results.push(pdf_text_result(page, ""));
+                }
+            }
+        }
+        for page in self.pages.iter_mut().filter(|page| page.pdf_text.is_none()) {
+            let Some(text) = page.source_pdf_page().and_then(|number| texts.get(&number)) else {
                 continue;
             };
             let text = Some(text.trim()).filter(|text| !looks_garbled(text)).unwrap_or_default();
-            results.push(OcrResult {
-                page_id: page.page_id.clone(),
-                block_id: PDF_TEXT_BLOCK_ID.to_string(),
-                text: text.to_string(),
-                confidence: 1.0,
-                bbox: Rect::new(0.0, 0.0, page.width, page.height),
-                stroke_ids: Vec::new(),
-            });
+            // A page emptied above and read now has one update: its new text.
+            results.retain(|result| result.page_id != page.page_id);
+            results.push(pdf_text_result(page, text));
             page.pdf_text = Some(text.to_string());
         }
-        if to_read.iter().all(|number| texts.contains_key(number)) {
-            self.pdf_text_reader = PDF_TEXT_READER;
-        }
         results
+    }
+}
+
+fn pdf_text_result(page: &PageData, text: &str) -> OcrResult {
+    OcrResult {
+        page_id: page.page_id.clone(),
+        block_id: PDF_TEXT_BLOCK_ID.to_string(),
+        text: text.to_string(),
+        confidence: 1.0,
+        bbox: Rect::new(0.0, 0.0, page.width, page.height),
+        stroke_ids: Vec::new(),
     }
 }
 

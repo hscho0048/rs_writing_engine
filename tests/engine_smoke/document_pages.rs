@@ -697,17 +697,33 @@ fn stored_pdf_text_replaces_an_older_readers_text_and_stamps_the_note() {
     assert_eq!(engine.search_handwriting_with_query(writing_engine::SearchQuery::new("me a little")).len(), 1);
 }
 
-/// One page read for the AI panel is stored, but the note keeps its old stamp
-/// until the rest is read too.
+/// Plan §11.12 #2: a first batch into an older reader's note stamps it and
+/// turns the pages not in the batch back to unread, so the next batch (or the
+/// next open) reads only those — a page pdf.js cannot read is the only one
+/// left over, not the whole note again. The old text of the pages left over
+/// leaves search until they are read.
 #[test]
-fn a_partial_store_does_not_stamp_the_note() {
+fn a_first_batch_stamps_the_note_and_leaves_only_the_rest_to_read() {
     use std::collections::HashMap;
-    let mut document = pdf_note_read_by_reader_1();
-    let results = document.store_pdf_text(&HashMap::from([(2, "둘째 쪽".to_string())]));
-    assert_eq!(results.len(), 1);
+    use writing_engine::storage::document_data::PDF_TEXT_READER;
+    let mut engine = WritingEngine::from_document(pdf_note_read_by_reader_1());
+    let results = engine.document_mut().store_pdf_text(&HashMap::from([(2, "둘째 쪽".to_string())]));
+    let updates: Vec<(&str, &str)> = results.iter().map(|r| (r.page_id.as_str(), r.text.as_str())).collect();
+    assert_eq!(updates, vec![("page_001", ""), ("page_002", "둘째 쪽")], "page 1's old entry is dropped");
+    engine.apply_ocr_results(results);
+
+    let document = engine.document();
+    assert_eq!(document.pdf_text_reader, PDF_TEXT_READER);
+    assert_eq!(document.pages[0].pdf_text, None);
     assert_eq!(document.pages[1].pdf_text.as_deref(), Some("둘째 쪽"));
-    assert_eq!(document.pdf_text_reader, 1);
-    assert_eq!(document.pdf_pages_to_read(), vec![1, 2]);
+    assert_eq!(document.pdf_pages_to_read(), vec![1]);
+    assert!(engine.search_handwriting_with_query(writing_engine::SearchQuery::new("tellme")).is_empty());
+
+    // The next batch fills what is left; an empty batch changes nothing.
+    let mut document = engine.document().clone();
+    assert!(document.store_pdf_text(&HashMap::new()).is_empty());
+    assert_eq!(document.store_pdf_text(&HashMap::from([(1, "첫 쪽".to_string())])).len(), 1);
+    assert!(document.pdf_pages_to_read().is_empty());
 }
 
 /// Junk the frontend read (glyph ids as control characters) is stored as
