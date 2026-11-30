@@ -1,6 +1,8 @@
+use super::search_ops::{entry_is_stale, stroke_ids_by_page};
 use super::WritingEngine;
 use crate::geometry::Rect;
 use crate::history::undo_redo_manager::UndoRedoManager;
+use crate::pdf::pdf_text_extractor::looks_garbled;
 use crate::input::pointer_state::PointerState;
 use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::SearchIndex;
@@ -32,9 +34,17 @@ impl WritingEngine {
         // they are no longer mirrored into the saved document. Documents written by
         // older builds may still carry them; drop them once here so they can neither
         // double-index nor shadow the freshly derived text.
-        document
-            .search_blocks
-            .retain(|block| block.block_id != PDF_TEXT_BLOCK_ID);
+        // Undecodable PDF text saved by earlier builds is dropped, so it is neither
+        // indexed nor summarized and the page is read again (plan §10.2 #3).
+        for page in &mut document.pages {
+            if page.pdf_text.as_deref().is_some_and(looks_garbled) {
+                page.pdf_text = None;
+            }
+        }
+        // `local_ai_pdf_text` was the same PDF text written again by the OCR panel.
+        document.search_blocks.retain(|block| {
+            block.block_id != PDF_TEXT_BLOCK_ID && block.block_id != LEGACY_AI_PDF_TEXT_BLOCK_ID
+        });
         let search_index = Self::search_index_for_document(&document);
         let current_page_id = document
             .pages
@@ -71,11 +81,18 @@ impl WritingEngine {
         // already deduped on (page_id, block_id)), so a plain extend is enough and
         // keeps opening a document linear in block count. Legacy `pdf_text` blocks
         // are skipped here as `from_document` drops them before this runs.
+        // Blocks whose ink was erased since they were saved are dropped here too
+        // (see `entry_is_stale`), so they stop riding along in every save.
+        let pages = stroke_ids_by_page(document, &document.search_blocks);
         search_index.entries.extend(
             document
                 .search_blocks
                 .iter()
-                .filter(|block| block.block_id != PDF_TEXT_BLOCK_ID)
+                .filter(|block| {
+                    block.block_id != PDF_TEXT_BLOCK_ID
+                        && block.block_id != LEGACY_AI_PDF_TEXT_BLOCK_ID
+                })
+                .filter(|block| !entry_is_stale(block, pages.get(block.page_id.as_str())))
                 .cloned(),
         );
         search_index
@@ -98,6 +115,8 @@ impl WritingEngine {
 /// Derived on load, never persisted — see `from_document` above and
 /// `WritingEngine::mirror_search_index_into_document`.
 pub(super) const PDF_TEXT_BLOCK_ID: &str = "pdf_text";
+/// Dropped on load: older OCR panels stored the PDF text a second time under it.
+const LEGACY_AI_PDF_TEXT_BLOCK_ID: &str = "local_ai_pdf_text";
 
 fn search_index_from_document_pdf_text(document: &DocumentData) -> SearchIndex {
     let mut search_index = SearchIndex::default();

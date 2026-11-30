@@ -3,7 +3,7 @@ mod extraction;
 mod object_parser;
 mod string_decoder;
 
-pub use extraction::extract_pdf_page_text;
+pub use extraction::{extract_pdf_page_text, extract_pdf_pages_text, looks_garbled};
 
 #[derive(Clone, Debug)]
 struct RawPdfObject {

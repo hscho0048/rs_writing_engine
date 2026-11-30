@@ -12,6 +12,7 @@ use crate::transform::viewport::Viewport;
 
 mod constructors;
 mod drawing_tool_handlers;
+mod handwriting_ops;
 mod eraser_handlers;
 mod image_ops;
 mod page_ops;
@@ -23,6 +24,7 @@ mod stroke_mutations;
 mod tool_selection;
 mod undo_redo;
 
+pub use handwriting_ops::{HandwritingLine, HANDWRITING_LINE_PREFIX};
 pub use stroke_mutations::TextConversion;
 
 /// The tool and style a stroke started with, held for that stroke's lifetime.

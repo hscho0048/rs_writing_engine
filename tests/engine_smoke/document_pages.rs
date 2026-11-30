@@ -1,6 +1,24 @@
 use super::*;
 use writing_engine::search::handwriting_index::HandwritingIndexEntry;
 
+/// A note whose first page holds pen strokes with these ids: OCR lines are only
+/// searchable while the strokes they name are still on the page.
+fn inked_document(stroke_ids: &[&str]) -> DocumentData {
+    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    let page = document.get_page_mut("page_001").unwrap();
+    for id in stroke_ids {
+        page.add_stroke(Stroke::new(
+            id.to_string(),
+            "page_001".to_string(),
+            ToolType::Pen,
+            StrokeStyle::pen("#000000", 2.0),
+            vec![StrokePoint::new(20.0, 20.0, 1), StrokePoint::new(120.0, 20.0, 2)],
+            1,
+        ));
+    }
+    document
+}
+
 #[test]
 fn loaded_document_advances_generated_stroke_ids() {
     let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
@@ -79,7 +97,7 @@ fn undo_removes_committed_stroke() {
 
 #[test]
 fn ocr_result_is_searchable_with_location() {
-    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    let mut engine = WritingEngine::from_document(inked_document(&["stroke_001"]));
     engine.apply_ocr_result(OcrResult {
         page_id: "page_001".to_string(),
         block_id: "block_001".to_string(),
@@ -99,7 +117,7 @@ fn ocr_result_is_searchable_with_location() {
 
 #[test]
 fn ocr_results_survive_a_save_and_load_round_trip() {
-    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    let mut engine = WritingEngine::from_document(inked_document(&["stroke_001", "stroke_002"]));
     engine.apply_ocr_results(vec![
         OcrResult {
             page_id: "page_001".to_string(),
@@ -159,7 +177,7 @@ fn documents_saved_before_search_blocks_still_load() {
 fn pdf_text_is_derived_from_the_page_and_never_persisted() {
     // `pdf_text` entries are re-seeded from `page.pdf_text` on every load, so saving
     // them would store the text twice and let the stale copy shadow a later edit.
-    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    let mut document = inked_document(&["stroke_001"]);
     document.get_page_mut("page_001").unwrap().pdf_text =
         Some("imported pdf paragraph".to_string());
 
@@ -204,7 +222,7 @@ fn legacy_persisted_pdf_text_blocks_do_not_double_index_on_load() {
     // blocks into `search_blocks`. Loading such a document must index the page once,
     // let the freshly derived text win over the stored copy, and drop the stale
     // block so the next save is clean.
-    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    let mut document = inked_document(&["stroke_001"]);
     document.get_page_mut("page_001").unwrap().pdf_text = Some("current pdf text".to_string());
     document.search_blocks = vec![
         HandwritingIndexEntry {
@@ -606,4 +624,15 @@ fn folded_text_is_not_serialized_and_keeps_char_ranges() {
     let back = serde_json::to_string(&index.entries[0]).unwrap();
     assert!(!back.contains("folded"));
     assert_eq!(index.entries[0], entry);
+}
+
+/// Plan §10.2 #3: PDF text stored garbled by an earlier build is dropped on
+/// load — not indexed, not summarized, and the page reads as unread again.
+#[test]
+fn garbled_stored_pdf_text_is_dropped_on_load() {
+    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    document.get_page_mut("page_001").unwrap().pdf_text = Some("< \u{12}".to_string());
+    let engine = WritingEngine::from_document(document);
+    assert_eq!(engine.document().pages[0].pdf_text, None);
+    assert!(engine.search_index().entries.is_empty());
 }

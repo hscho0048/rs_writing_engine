@@ -261,7 +261,7 @@ impl WritingEngine {
     }
 
     pub fn export_pdf(&self, options: PdfExportOptions) -> Result<Vec<u8>, PdfExportError> {
-        export_document_to_pdf(&self.current_document, &options, &self.search_index.entries)
+        export_document_to_pdf(&self.current_document, &options, &self.export_search_entries())
     }
 
     /// Hold-to-snap applies to pen tools only (never the highlighter).
