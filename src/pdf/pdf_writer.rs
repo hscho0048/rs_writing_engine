@@ -356,6 +356,19 @@ mod tests {
         let mut blank = String::new();
         append_template(&mut blank, page, "pdf");
         assert!(blank.is_empty(), "unknown template draws nothing");
+
+        // Cornell and dot used to fall through to blank (exported as empty paper).
+        for id in ["cornell", "dot"] {
+            let mut drawn = String::new();
+            append_template(&mut drawn, page, id);
+            assert!(drawn.contains(" l S") && drawn != blank, "{id} draws its ruling");
+        }
+
+        let mut guided = page.clone();
+        guided.template_options = Some(serde_json::json!({ "centerLine": true }));
+        let mut center = String::new();
+        append_template(&mut center, &guided, "blank");
+        assert!(center.contains("360 0 m 360 960 l S"), "centre guide: {center}");
     }
 
     #[test]
