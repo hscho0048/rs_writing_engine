@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 
+use std::collections::HashMap;
+
 use super::page_data::PageData;
+use crate::geometry::Rect;
+use crate::pdf::pdf_text::looks_garbled;
+use crate::search::ocr_result::OcrResult;
 use crate::search::handwriting_index::HandwritingIndexEntry;
 
 /// Metadata for one locally stored audio recording linked to this document.
@@ -142,6 +147,75 @@ fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
-/// The current PDF text reader. 1 = font-aware (ToUnicode maps through lopdf);
-/// 0 = the byte scanner, which left Korean pages empty or garbled.
-pub const PDF_TEXT_READER: u32 = 1;
+/// The current PDF text reader. 2 = pdf.js in the frontend, laid out by
+/// position (plan §11.11); 1 = lopdf in Rust, which lost most word gaps;
+/// 0 = the byte scanner, which left Korean pages empty or garbled. Text stored
+/// by an older reader is read again once.
+pub const PDF_TEXT_READER: u32 = 2;
+
+/// Block id of the per-page search entry derived from a page's PDF text.
+/// Derived on load, never persisted (`WritingEngine::from_document`).
+pub const PDF_TEXT_BLOCK_ID: &str = "pdf_text";
+
+impl DocumentData {
+    /// Source-PDF page numbers (1-based, `PageData::source_pdf_page`) whose
+    /// text the host should read: pages never read, and every page while the
+    /// note's text is from an older reader. Sorted, no repeats. Empty for a
+    /// note without PDF pages or with nothing left to read.
+    pub fn pdf_pages_to_read(&self) -> Vec<u32> {
+        let mut pages: Vec<u32> = self
+            .pages
+            .iter()
+            .filter(|page| page.pdf_text.is_none() || self.pdf_text_reader < PDF_TEXT_READER)
+            .filter_map(PageData::source_pdf_page)
+            .collect();
+        pages.sort_unstable();
+        pages.dedup();
+        pages
+    }
+
+    /// Stores the text the host read for source pages (`texts`: page number ->
+    /// text) on every page still to read that shows one of them; others are
+    /// left alone. Junk text (`looks_garbled`) is stored as `""`: read,
+    /// nothing there. Once no page is left to read, the note is stamped with
+    /// the current reader. Returns the search-index update of each page
+    /// written: its text, or an empty tombstone that drops what an older
+    /// reader indexed.
+    pub fn store_pdf_text(&mut self, texts: &HashMap<u32, String>) -> Vec<OcrResult> {
+        let to_read = self.pdf_pages_to_read();
+        let old_reader = self.pdf_text_reader < PDF_TEXT_READER;
+        let mut results = Vec::new();
+        for page in self.pages.iter_mut() {
+            let Some(text) = page
+                .source_pdf_page()
+                .filter(|_| old_reader || page.pdf_text.is_none())
+                .and_then(|number| texts.get(&number))
+            else {
+                continue;
+            };
+            let text = Some(text.trim()).filter(|text| !looks_garbled(text)).unwrap_or_default();
+            results.push(OcrResult {
+                page_id: page.page_id.clone(),
+                block_id: PDF_TEXT_BLOCK_ID.to_string(),
+                text: text.to_string(),
+                confidence: 1.0,
+                bbox: Rect::new(0.0, 0.0, page.width, page.height),
+                stroke_ids: Vec::new(),
+            });
+            page.pdf_text = Some(text.to_string());
+        }
+        if to_read.iter().all(|number| texts.contains_key(number)) {
+            self.pdf_text_reader = PDF_TEXT_READER;
+        }
+        results
+    }
+}
+
+impl PageData {
+    /// The 1-based source-PDF page this page shows (`pdf://<id>#page=N`, set at
+    /// import); `None` for pages the user added.
+    pub fn source_pdf_page(&self) -> Option<u32> {
+        let background = self.background.as_deref()?.strip_prefix("pdf://")?;
+        background.rsplit_once("#page=")?.1.parse().ok().filter(|number| *number > 0)
+    }
+}

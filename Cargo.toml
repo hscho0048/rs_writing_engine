@@ -54,13 +54,6 @@ wasm-bindgen = { version = "0.2", optional = true }
 # JNI boundary; nothing else in the crate knows about it.
 jni = { version = "0.21", optional = true }
 
-
-# PDF page text with font encodings (ToUnicode CMaps, object streams); the host
-# already links this exact crate for PDF import. Not on wasm, where it would need
-# a getrandom JS shim: the byte scanner stays the reader there.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-lopdf = { version = "0.43", default-features = false }
-
 # Release tuning for hot paths (serialization, stroke building, render packet
 # generation): cross-crate inlining via thin LTO + a single codegen unit.
 # opt-level stays at the release default (3). Reversible: delete this section.

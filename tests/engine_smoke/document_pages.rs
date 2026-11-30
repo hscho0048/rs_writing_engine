@@ -637,32 +637,86 @@ fn garbled_stored_pdf_text_is_dropped_on_load() {
     assert!(engine.search_index().entries.is_empty());
 }
 
-/// Plan §9 ②: pages the byte scanner left empty are read again once by the
-/// font-aware reader; after that an empty page stays read.
-#[test]
-fn pages_an_older_pdf_reader_left_empty_are_read_again_once() {
+/// A note imported from a PDF: pages 1 and 2 show source pages 1 and 2, page 3
+/// is one the user added. Text as an older reader (1) stored it.
+fn pdf_note_read_by_reader_1() -> DocumentData {
     let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
     document.source_pdf_id = Some("pdf_1".to_string());
-    document.get_page_mut("page_001").unwrap().pdf_text = Some(String::new());
-    let engine = WritingEngine::from_document(document);
-    assert_eq!(engine.document().pages[0].pdf_text, None, "unread again");
-    // Opening alone does not stamp the note (plan §11.4-4): the host does when it
-    // reads the pages again and stores them.
-    assert_eq!(engine.document().pdf_text_reader, 0);
-
-    let mut reread = engine.document().clone();
-    reread.pages[0].pdf_text = Some(String::new());
-    reread.pdf_text_reader = writing_engine::storage::document_data::PDF_TEXT_READER;
-    let again = WritingEngine::from_document(reread);
-    assert_eq!(again.document().pages[0].pdf_text.as_deref(), Some(""), "not a second time");
+    document.pdf_text_reader = 1;
+    document.pages[0].background = Some("pdf://pdf_1#page=1".to_string());
+    document.pages[0].pdf_text = Some("Tellmealittlebit 면 접".to_string());
+    document.ensure_page("page_002", 1080.0, 1920.0).background = Some("pdf://pdf_1#page=2".to_string());
+    document.pages[1].pdf_text = Some(String::new());
+    document.ensure_page("page_003", 1080.0, 1920.0);
+    document
 }
 
-/// A PDF note with nothing to read again is left exactly as it was loaded.
+/// Plan §11.11 (2): opening a note an older reader read changes nothing — its
+/// old text stays searchable until the pages are read again.
 #[test]
-fn a_pdf_note_with_nothing_to_reread_is_untouched_on_open() {
-    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
-    document.source_pdf_id = Some("pdf_1".to_string());
-    document.get_page_mut("page_001").unwrap().pdf_text = Some("본문".to_string());
+fn an_older_readers_note_is_untouched_on_open() {
+    let document = pdf_note_read_by_reader_1();
     let engine = WritingEngine::from_document(document.clone());
     assert_eq!(serde_json::to_string(engine.document()).unwrap(), serde_json::to_string(&document).unwrap());
+    assert_eq!(engine.search_handwriting_with_query(writing_engine::SearchQuery::new("tellme")).len(), 1);
+}
+
+/// Every source page is read again under an older reader; under the current
+/// one only pages never read are. Pages the user added never are.
+#[test]
+fn pdf_pages_to_read_follow_the_reader() {
+    use writing_engine::storage::document_data::PDF_TEXT_READER;
+    let mut document = pdf_note_read_by_reader_1();
+    assert_eq!(document.pdf_pages_to_read(), vec![1, 2]);
+    document.pdf_text_reader = PDF_TEXT_READER;
+    assert!(document.pdf_pages_to_read().is_empty(), "both pages read by this reader");
+    document.pages[1].pdf_text = None;
+    assert_eq!(document.pdf_pages_to_read(), vec![2]);
+    assert!(DocumentData::new("d", "plain", 10.0, 10.0).pdf_pages_to_read().is_empty());
+}
+
+/// The frontend's text replaces what an older reader stored — an emptied page
+/// drops its old index entry — and the note is stamped once every page to read
+/// is in. Nothing is left to read after that.
+#[test]
+fn stored_pdf_text_replaces_an_older_readers_text_and_stamps_the_note() {
+    use std::collections::HashMap;
+    use writing_engine::storage::document_data::PDF_TEXT_READER;
+    let mut engine = WritingEngine::from_document(pdf_note_read_by_reader_1());
+    let texts = HashMap::from([(1, " Tell me a little bit\n면접 ".to_string()), (2, String::new())]);
+    let results = engine.document_mut().store_pdf_text(&texts);
+    engine.apply_ocr_results(results);
+
+    let document = engine.document();
+    assert_eq!(document.pages[0].pdf_text.as_deref(), Some("Tell me a little bit\n면접"));
+    assert_eq!(document.pages[1].pdf_text.as_deref(), Some(""));
+    assert_eq!(document.pages[2].pdf_text, None, "a page the user added is not PDF text");
+    assert_eq!(document.pdf_text_reader, PDF_TEXT_READER);
+    assert!(document.pdf_pages_to_read().is_empty());
+    assert!(engine.search_handwriting_with_query(writing_engine::SearchQuery::new("tellme")).is_empty(), "old text dropped");
+    assert_eq!(engine.search_handwriting_with_query(writing_engine::SearchQuery::new("me a little")).len(), 1);
+}
+
+/// One page read for the AI panel is stored, but the note keeps its old stamp
+/// until the rest is read too.
+#[test]
+fn a_partial_store_does_not_stamp_the_note() {
+    use std::collections::HashMap;
+    let mut document = pdf_note_read_by_reader_1();
+    let results = document.store_pdf_text(&HashMap::from([(2, "둘째 쪽".to_string())]));
+    assert_eq!(results.len(), 1);
+    assert_eq!(document.pages[1].pdf_text.as_deref(), Some("둘째 쪽"));
+    assert_eq!(document.pdf_text_reader, 1);
+    assert_eq!(document.pdf_pages_to_read(), vec![1, 2]);
+}
+
+/// Junk the frontend read (glyph ids as control characters) is stored as
+/// "read, nothing there", not indexed.
+#[test]
+fn junk_pdf_text_is_stored_as_empty() {
+    use std::collections::HashMap;
+    let mut document = pdf_note_read_by_reader_1();
+    let results = document.store_pdf_text(&HashMap::from([(1, "\u{1}\u{2}\u{3}abc".to_string())]));
+    assert_eq!(document.pages[0].pdf_text.as_deref(), Some(""));
+    assert_eq!(results[0].text, "");
 }

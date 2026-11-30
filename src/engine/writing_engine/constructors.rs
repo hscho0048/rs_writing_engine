@@ -2,11 +2,11 @@ use super::search_ops::{entry_is_stale, stroke_ids_by_page};
 use super::WritingEngine;
 use crate::geometry::Rect;
 use crate::history::undo_redo_manager::UndoRedoManager;
-use crate::pdf::pdf_text_extractor::looks_garbled;
+use crate::pdf::pdf_text::looks_garbled;
 use crate::input::pointer_state::PointerState;
 use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::SearchIndex;
-use crate::storage::document_data::{DocumentData, PDF_TEXT_READER};
+use crate::storage::document_data::DocumentData;
 use crate::stroke::stroke::reserve_stroke_sequence_after;
 use crate::stroke::stroke_style::StrokeStyle;
 use crate::tool::tool_type::ToolType;
@@ -41,18 +41,9 @@ impl WritingEngine {
                 page.pdf_text = None;
             }
         }
-        // Pages an older reader found empty may have text the current one can
-        // read (Korean through ToUnicode maps): mark them unread. Only in memory:
-        // the host stamps `pdf_text_reader` when it reads them again and saves,
-        // so a note with nothing to re-read is not rewritten just for being
-        // opened (plan §11.4-4).
-        if document.source_pdf_id.is_some() && document.pdf_text_reader < PDF_TEXT_READER {
-            for page in &mut document.pages {
-                if page.pdf_text.as_deref() == Some("") {
-                    page.pdf_text = None;
-                }
-            }
-        }
+        // Text an older reader stored stays, searchable, until the host reads
+        // the page again (`DocumentData::pdf_pages_to_read` lists it): opening
+        // alone changes nothing (plan §11.4-4, §11.11).
         // `local_ai_pdf_text` was the same PDF text written again by the OCR panel.
         document.search_blocks.retain(|block| {
             block.block_id != PDF_TEXT_BLOCK_ID && block.block_id != LEGACY_AI_PDF_TEXT_BLOCK_ID
@@ -123,10 +114,7 @@ impl WritingEngine {
     }
 }
 
-/// Block id of the per-page search entry derived from a page's imported PDF text.
-/// Derived on load, never persisted — see `from_document` above and
-/// `WritingEngine::mirror_search_index_into_document`.
-pub(super) const PDF_TEXT_BLOCK_ID: &str = "pdf_text";
+pub(super) use crate::storage::document_data::PDF_TEXT_BLOCK_ID;
 /// Dropped on load: older OCR panels stored the PDF text a second time under it.
 const LEGACY_AI_PDF_TEXT_BLOCK_ID: &str = "local_ai_pdf_text";
 
