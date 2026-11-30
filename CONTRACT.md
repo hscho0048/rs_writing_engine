@@ -36,7 +36,7 @@ every stroke. Both halves of that are gone.
 | **Ink geometry** (resampling, smoothing, taper, ribbon construction) | engine | `RenderItem::path_d` / `path_joins` / `path_fill` on every committed item, for **every** ink tool | Engine wins. The host draws the path it is given and does not rebuild it. Byte-gated against the reference implementation in `tests/ink_path_parity.rs`. |
 | **Ink appearance the engine cannot rasterize** (pencil graphite grain, blend mode) | engine describes, host renders | `RenderItem::blend_mode`, `RenderItem::grain_seed`, over the footprint `path_d` gives (see "Every ink tool ships a path") | Engine wins on the *parameters*. The host chooses how to realize them (an SVG mask, a canvas pattern), but must not invent the values — it used to special-case `tool === 'pencil'` for blend and fall back to `stroke_id` for the grain seed, and both are now stated. |
 | **Appearance realisation** (what the geometry and the parameters above actually look like as pixels) | engine | `render::reference::render_page` (feature `reference-renderer`), and the golden images in `tests/fixtures/reference_png/` | Reference renderer defines it; hosts match it within the stated tolerance. It is a rasterizer of record, not a display path — a host draws from `RenderItem` and never asks the engine for pixels. Two exceptions it does **not** define, and does not pretend to: text items (they need a font) and the pencil's graphite grain (a raster texture that lives in the host). `frontend/tests/reference-render-parity.cjs` states the tolerance and measures it: no pixel fully covered on both sides may differ, the inked bounding box may not move by more than 1px, and coverage may not differ by more than 5%. Antialiasing fringe is where a host is allowed to disagree, and only there. |
-| **Wet ink** (the stroke under the pen, before commit) | host | `RenderItem::is_preview`; preview items carry no `path_d` | Host wins. It renders transient geometry at frame rate against a stroke the engine has not committed. The engine still emits preview packets so the host knows what it has accepted. A pointer cancel/leave DISCARDS the wet stroke and names it in `RenderPacket::discarded_stroke_ids` so the host can un-draw it. |
+| **Wet ink** (the stroke under the pen, before commit) | host | `RenderItem::is_preview`; preview items carry no `path_d` | Host wins. It renders transient geometry at frame rate against a stroke the engine has not committed. The engine still emits preview packets so the host knows what it has accepted. A pointer cancel/leave DISCARDS the wet stroke and names it in `RenderPacket::discarded_stroke_ids` so the host can un-draw it. So does a pointer down while a stroke is still in flight: the new stroke supersedes it (see "A stroke owns its tool"). |
 | **Undo / redo** | engine | `undo()` / `redo()`; `can_undo()` / `can_redo()` for enablement | Engine wins. The host has no shadow stack — it asks. Gestures and keyboard shortcuts are host concerns that resolve to these two calls. |
 | **Save triggering** | host | `save_document_json()` when the host decides to persist | Host wins. The engine never writes to disk and has no timer; it reports a bumped `RenderPacket::revision` so the host can debounce on real change. |
 | **Document lifecycle** (open, close, active document) | engine (`WorkspaceEngine`) | `open_document` / `close_document` / `set_active_document` | Engine wins. One workspace holds every open document; the host addresses them by `document_id`. |
@@ -146,6 +146,20 @@ a selection path and reported the stroke as deleted.
 The temporary stylus remap therefore still decides the tool — at pen-down, like
 every other tool source. Holding the button and then drawing over ink still
 erases; that is what the button is for.
+
+A stroke also owns its **pointer**. Only the `pointer_id` that put it down can
+move or end it: a move, up, cancel or leave from any other pointer gets an empty
+packet and leaves the stroke alone. The engine used to apply those events to
+whatever stroke was in flight, so the browser's pen-takeover `pointer_cancel`
+discarded the native overlay's stroke and the overlay's own pen-up then got an
+empty packet. Its ink was lost and the host never saw the stroke end.
+
+A pointer **down** always starts a new stroke, whoever is in flight. A stroke
+still in flight is discarded and named in `discarded_stroke_ids` on the down's
+packet, alongside the new stroke's preview. This holds for the same pointer too
+(its terminal event was lost). The engine does not refuse the down, because the
+overlay takes a stroke over from the browser exactly this way, and a refused down
+would wedge input for good once an owner's terminal event goes missing.
 
 ## The one rule about floats
 

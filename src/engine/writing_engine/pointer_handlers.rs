@@ -52,6 +52,7 @@ impl WritingEngine {
     /// otherwise the engine's canonical pair.
     fn stroke_tool_at_start(&self, event: &InputEvent) -> ActiveStroke {
         let eraser_mode = event.eraser_mode.clone();
+        let pointer_id = event.pointer_id;
         match Self::temporary_tool_for_event(event) {
             Some(tool) => {
                 let mut style = Self::default_style_for_tool(&tool);
@@ -62,12 +63,14 @@ impl WritingEngine {
                     tool,
                     style,
                     eraser_mode,
+                    pointer_id,
                 }
             }
             None => ActiveStroke {
                 tool: self.current_tool.clone(),
                 style: self.current_style.clone(),
                 eraser_mode,
+                pointer_id,
             },
         }
     }
@@ -102,11 +105,14 @@ impl WritingEngine {
     /// than commits; see CONTRACT.md.
     fn discard_active_stroke(&mut self, event: &InputEvent) -> RenderPacket {
         self.active_eraser_positions.remove(&event.pointer_id);
-        let Some(builder) = self.active_stroke_builder.take() else {
-            return self.empty_current_page_packet();
-        };
+        self.discard_builder()
+            .unwrap_or_else(|| self.empty_current_page_packet())
+    }
+
+    fn discard_builder(&mut self) -> Option<RenderPacket> {
+        let builder = self.active_stroke_builder.take()?;
         let (page_id, stroke_id, bounds) = builder.discarded_preview();
-        RenderPacket::discard(page_id, vec![stroke_id], vec![bounds], self.bump_revision())
+        Some(RenderPacket::discard(page_id, vec![stroke_id], vec![bounds], self.bump_revision()))
     }
 
     pub fn handle_pointer_event(&mut self, event: InputEvent) -> RenderPacket {
@@ -126,6 +132,30 @@ impl WritingEngine {
         if !matches!(disposition, InputDisposition::Draw) {
             return self.empty_event_packet(&event);
         }
+
+        // One stroke at a time, owned by the pointer that started it. The builder
+        // used to be pointer-agnostic, so a cancel/up from ANY pointer discarded
+        // or committed whatever stroke was in flight: the browser's pen-takeover
+        // cancel (RC-7) threw away the native overlay's stroke, whose own pen-up
+        // then got an empty packet — its ink lost and the host's stroke owner
+        // never released. Another pointer's move/up/cancel/leave is now answered
+        // with an empty packet and leaves the stroke alone.
+        let is_down = matches!(event.event_type, InputEventType::PointerDown);
+        if !is_down
+            && self
+                .active_stroke
+                .as_ref()
+                .is_some_and(|active| active.pointer_id != event.pointer_id)
+        {
+            return self.empty_event_packet(&event);
+        }
+        // A down, from any pointer, takes over: the stroke still in flight is
+        // DISCARDED and named in `discarded_stroke_ids` so the host can un-draw
+        // its wet ink (it used to be silently overwritten, RC-A). Refusing the
+        // down instead would break the overlay's takeover of a browser stroke,
+        // and would wedge the pen for good whenever an owner's terminal event is
+        // lost. See CONTRACT.md, "A stroke owns its tool".
+        let superseded = if is_down { self.discard_builder() } else { None };
 
         // v2-3: the tool is NOT read off the event. It used to be — every event
         // carried `tool_type` and this synced from it — and because `set_tool`
@@ -184,7 +214,13 @@ impl WritingEngine {
             self.active_stroke = Some(active);
         }
 
-        packet
+        match superseded {
+            Some(mut discarded) => {
+                discarded.merge(packet);
+                discarded
+            }
+            None => packet,
+        }
     }
 
     pub fn undo(&mut self) -> RenderPacket {

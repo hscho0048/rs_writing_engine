@@ -50,6 +50,9 @@ pub(super) struct ActiveStroke {
     /// the barrel button halfway through a wipe used to switch it from
     /// whole-stroke to partial mid-gesture.
     pub(super) eraser_mode: EraserMode,
+    /// The pointer that started the stroke and the only one that can move or
+    /// end it. See `handle_pointer_event`.
+    pub(super) pointer_id: u64,
 }
 
 #[derive(Debug)]

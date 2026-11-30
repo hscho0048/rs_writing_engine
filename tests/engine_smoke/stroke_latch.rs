@@ -233,6 +233,106 @@ fn a_cancelled_stroke_is_named_in_the_packet() {
     assert!(idle.discarded_stroke_ids.is_empty());
 }
 
+fn pointer_event(event_type: InputEventType, pointer_id: u64, x: f32, timestamp: u64) -> InputEvent {
+    let mut event = event(event_type, PointerType::Pen, x, 20.0, timestamp);
+    event.pointer_id = pointer_id;
+    event
+}
+
+/// The Windows overlay's ids are offset from the browser's, so the two input
+/// paths never share one.
+const BROWSER: u64 = 1;
+const NATIVE: u64 = 1_000_001;
+
+#[test]
+fn another_pointers_cancel_leaves_the_stroke_in_flight_alone() {
+    // RC-7: the browser's pen-takeover cancel used to discard the NATIVE stroke,
+    // whose own pen-up then got an empty packet — its ink lost.
+    for terminal in [InputEventType::PointerCancel, InputEventType::PointerLeave] {
+        let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+        engine.set_tool(ToolType::Pen);
+        engine.handle_pointer_event(pointer_event(InputEventType::PointerDown, NATIVE, 0.0, 1));
+        engine.handle_pointer_event(pointer_event(InputEventType::PointerMove, NATIVE, 50.0, 2));
+
+        let foreign = engine.handle_pointer_event(pointer_event(terminal.clone(), BROWSER, 60.0, 3));
+        assert!(
+            foreign.discarded_stroke_ids.is_empty() && foreign.render_items.is_empty(),
+            "[{terminal:?}] another pointer must not touch the stroke, got {foreign:?}"
+        );
+
+        engine.handle_pointer_event(pointer_event(InputEventType::PointerMove, NATIVE, 100.0, 4));
+        let up = engine.handle_pointer_event(pointer_event(InputEventType::PointerUp, NATIVE, 150.0, 5));
+        assert!(up.render_items.iter().any(|item| !item.is_preview), "the owner's up commits");
+        let page = engine.document().get_page("page_001").unwrap();
+        assert_eq!(page.strokes.len(), 1);
+        assert_eq!(stroke_xs(&page.strokes[0]), vec![0.0, 50.0, 100.0, 150.0]);
+    }
+}
+
+#[test]
+fn another_pointers_up_and_move_cannot_commit_or_feed_the_stroke() {
+    for tool in [ToolType::Pen, ToolType::Shape, ToolType::Lasso] {
+        let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+        engine.set_tool(tool.clone());
+        engine.handle_pointer_event(pointer_event(InputEventType::PointerDown, NATIVE, 0.0, 1));
+
+        let moved = engine.handle_pointer_event(pointer_event(InputEventType::PointerMove, BROWSER, 500.0, 2));
+        assert!(moved.render_items.is_empty(), "[{tool:?}] a foreign move must not feed the stroke");
+        let up = engine.handle_pointer_event(pointer_event(InputEventType::PointerUp, BROWSER, 600.0, 3));
+        assert!(
+            up.render_items.is_empty()
+                && up.discarded_stroke_ids.is_empty()
+                && up.selected_stroke_ids.is_empty(),
+            "[{tool:?}] a foreign up must not end the stroke, got {up:?}"
+        );
+        assert!(engine.document().get_page("page_001").unwrap().strokes.is_empty());
+
+        engine.handle_pointer_event(pointer_event(InputEventType::PointerUp, NATIVE, 100.0, 4));
+        if matches!(tool, ToolType::Lasso) {
+            continue; // a lasso commits a selection, not a stroke
+        }
+        let page = engine.document().get_page("page_001").unwrap();
+        assert_eq!(page.strokes.len(), 1, "[{tool:?}] the owner's up commits");
+        assert!(
+            page.strokes[0].points.iter().all(|point| point.x <= 100.0),
+            "[{tool:?}] no foreign sample may reach the stroke"
+        );
+    }
+}
+
+#[test]
+fn a_down_while_a_stroke_is_in_flight_discards_it_and_names_it() {
+    // RC-A: a down used to overwrite the builder silently, so the host kept the
+    // abandoned stroke's wet ink on screen with nothing telling it to drop it.
+    // The new stroke wins — the overlay takes a browser stroke over this way.
+    for second in [NATIVE, BROWSER] {
+        let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+        engine.set_tool(ToolType::Pen);
+        let first = engine.handle_pointer_event(pointer_event(InputEventType::PointerDown, BROWSER, 0.0, 1));
+        let abandoned = first.render_items[0].stroke_id.clone();
+        engine.handle_pointer_event(pointer_event(InputEventType::PointerMove, BROWSER, 50.0, 2));
+
+        let down = engine.handle_pointer_event(pointer_event(InputEventType::PointerDown, second, 300.0, 3));
+        assert_eq!(down.discarded_stroke_ids, vec![abandoned.clone()], "[{second}]");
+        let wet = down
+            .render_items
+            .iter()
+            .find(|item| item.is_preview)
+            .expect("the new stroke's preview rides on the same packet");
+        assert_ne!(wet.stroke_id, abandoned);
+
+        // The old owner can no longer end anything; the new one commits.
+        if second != BROWSER {
+            let stale = engine.handle_pointer_event(pointer_event(InputEventType::PointerCancel, BROWSER, 60.0, 4));
+            assert!(stale.discarded_stroke_ids.is_empty(), "[{second}] the takeover stroke survives");
+        }
+        engine.handle_pointer_event(pointer_event(InputEventType::PointerUp, second, 350.0, 5));
+        let page = engine.document().get_page("page_001").unwrap();
+        assert_eq!(page.strokes.len(), 1, "[{second}]");
+        assert_eq!(stroke_xs(&page.strokes[0]), vec![300.0, 350.0], "[{second}]");
+    }
+}
+
 #[test]
 fn a_non_finite_coordinate_cannot_hang_the_engine() {
     // serde parses an out-of-range JSON literal such as 1e39 into f32::INFINITY
