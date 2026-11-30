@@ -1,5 +1,7 @@
 mod content_scanner;
 mod extraction;
+#[cfg(not(target_arch = "wasm32"))]
+mod font_aware;
 mod object_parser;
 mod string_decoder;
 

@@ -11,25 +11,65 @@ pub fn extract_pdf_page_text(pdf_bytes: &[u8], page_number: usize) -> Option<Str
     if page_number == 0 {
         return None;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(page) = super::font_aware::one_page_text(pdf_bytes, page_number as u32) {
+        return page.map(|text| finish(&text)).filter(|text| !text.is_empty());
+    }
     with_pages(pdf_bytes, |pages, object_map| {
         let page = *pages.get(page_number - 1)?;
-        let text = extract_page_text(page, object_map);
-        (!text.is_empty()).then_some(text)
+        Some(finish(&scan_page_text(page, object_map)))
     })
     .flatten()
+    .filter(|text| !text.is_empty())
 }
 
-/// The text of every page, in the same order `extract_pdf_page_text` numbers
-/// them (empty string = no text), parsing the file once. Import uses it to index
-/// a whole PDF without the per-page call's reparse.
+/// The text of every page in page-tree order (the importer's page numbering),
+/// empty string = no text, parsing the file once. Font-aware through lopdf
+/// (ToUnicode maps, object streams); the byte scanner is the fallback for a
+/// file lopdf cannot read, and the only reader on wasm.
 pub fn extract_pdf_pages_text(pdf_bytes: &[u8]) -> Vec<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(pages) = super::font_aware::pages_text(pdf_bytes) {
+        return pages.iter().map(|text| finish(text)).collect();
+    }
     with_pages(pdf_bytes, |pages, object_map| {
         pages
             .iter()
-            .map(|page| extract_page_text(page, object_map))
+            .map(|page| finish(&scan_page_text(page, object_map)))
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// Whitespace normalized; undecodable text reads as none.
+fn finish(text: &str) -> String {
+    let text = normalize_extracted_text(text);
+    if looks_garbled(&text) {
+        return String::new();
+    }
+    text.lines().map(join_spaced_glyphs).collect::<Vec<_>>().join("\n")
+}
+
+/// A line most of whose "words" are single characters was placed glyph by glyph
+/// (design tools do that), so the spaces between them are positioning, not word
+/// gaps: "면 접 이 론" becomes "면접이론", or no Korean word in it could be found
+/// (PDF text is searched as written; plan §11.3-3). Spaces next to a longer
+/// token stay.
+pub(super) fn join_spaced_glyphs(line: &str) -> String {
+    let tokens: Vec<&str> = line.split(' ').filter(|token| !token.is_empty()).collect();
+    let single = |token: &str| token.chars().count() == 1;
+    // ponytail: share threshold; a normal sentence has few one-letter words.
+    if tokens.len() < 3 || tokens.iter().filter(|token| single(token)).count() * 10 < tokens.len() * 6 {
+        return line.to_string();
+    }
+    let mut joined = String::with_capacity(line.len());
+    for (index, token) in tokens.iter().enumerate() {
+        if index > 0 && !(single(tokens[index - 1]) && single(token)) {
+            joined.push(' ');
+        }
+        joined.push_str(token);
+    }
+    joined
 }
 
 fn with_pages<T>(
@@ -57,7 +97,8 @@ fn with_pages<T>(
     Some(read(&pages, &object_map))
 }
 
-fn extract_page_text(
+/// The byte scanner's raw page text (no font awareness).
+fn scan_page_text(
     page: &RawPdfObject,
     object_map: &HashMap<(u32, u16), &RawPdfObject>,
 ) -> String {
@@ -76,12 +117,6 @@ fn extract_page_text(
             }
         }
     }
-    let text = normalize_extracted_text(&text);
-    // ponytail: undecodable text (glyph ids without ToUnicode) reads as no text;
-    // pages stored as "" are not read again, so the ToUnicode fix must re-read them.
-    if looks_garbled(&text) {
-        return String::new();
-    }
     text
 }
 
@@ -89,13 +124,18 @@ fn extract_page_text(
 /// as control characters, replacement or private-use characters. Indexing or
 /// summarizing that is worse than no text (plan §10.2 #3).
 pub fn looks_garbled(text: &str) -> bool {
-    let (mut total, mut junk) = (0usize, 0usize);
+    let (mut total, mut junk, mut words) = (0usize, 0usize, 0usize);
     for ch in text.chars().filter(|ch| !ch.is_whitespace()) {
         total += 1;
         if ch.is_control() || ch == '\u{FFFD}' || ('\u{E000}'..='\u{F8FF}').contains(&ch) {
             junk += 1;
         }
+        if ch.is_alphanumeric() {
+            words += 1;
+        }
     }
-    // ponytail: share-of-junk threshold; a real page has next to none.
-    total > 0 && junk * 10 > total
+    // ponytail: share thresholds. A real page has next to no junk, and even a
+    // page of code or formulas is mostly letters and digits; a subset font
+    // decoded without its map comes out as punctuation (`!"" #$%$`).
+    total > 0 && (junk * 10 > total || words * 10 < total * 3)
 }

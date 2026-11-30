@@ -183,18 +183,24 @@ pub fn search_entries<'a>(
 /// back; a length-changing `str::to_lowercase` (e.g. 'İ' -> 2 chars) would
 /// break it, hence `to_lowercase().next()`.
 fn fold(text: &str, fold_case: bool, strip_whitespace: bool) -> (String, Vec<usize>) {
-    text.chars()
-        .enumerate()
-        .filter(|(_, ch)| !(strip_whitespace && ch.is_whitespace()))
-        .map(|(index, ch)| {
-            let ch = if fold_case {
-                ch.to_lowercase().next().unwrap_or(ch)
-            } else {
-                ch
-            };
-            (ch, index)
-        })
-        .unzip()
+    let mut folded = (String::new(), Vec::new());
+    let mut after_space = false;
+    for (index, ch) in text.chars().enumerate() {
+        // Whitespace: dropped for handwriting; otherwise any run of it (a PDF's
+        // line breaks between words included) counts as one space.
+        if ch.is_whitespace() {
+            if !strip_whitespace && !after_space {
+                folded.0.push(' ');
+                folded.1.push(index);
+            }
+            after_space = true;
+            continue;
+        }
+        after_space = false;
+        folded.0.push(if fold_case { ch.to_lowercase().next().unwrap_or(ch) } else { ch });
+        folded.1.push(index);
+    }
+    folded
 }
 
 /// Block id prefix of the search entries read off typed text boxes (built per
@@ -323,6 +329,11 @@ mod whitespace_tests {
         assert!(printed.search(&SearchQuery::new("가방")).is_empty());
         assert!(printed.search(&SearchQuery::new("art")).is_empty());
         assert_eq!(printed.search(&SearchQuery::new("가 방")).len(), 1);
+        // A PDF breaks lines between words: a run of whitespace is one space.
+        let broken = indexed("데이터
+분석   기획", Vec::new());
+        assert_eq!(broken.search(&SearchQuery::new("데이터 분석 기획")).len(), 1);
+        assert!(broken.search(&SearchQuery::new("데이터분석")).is_empty());
         let mut typed = SearchIndex::default();
         typed.apply_ocr_result(OcrResult {
             page_id: "p".into(),

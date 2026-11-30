@@ -41,6 +41,11 @@ pub struct DocumentData {
     /// pre-audio documents loading unchanged.
     #[serde(default)]
     pub audio_recordings: Vec<AudioRecording>,
+    /// Which PDF text reader filled the pages' `pdf_text` (see
+    /// `PDF_TEXT_READER`): pages a weaker reader left empty are read again
+    /// once. Omitted while 0 so notes without a PDF serialize as before.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub pdf_text_reader: u32,
     /// The document's search index, mirrored here so OCR text survives a restart:
     /// the engine's live `SearchIndex` is memory-only, and only what `DocumentData`
     /// carries reaches disk. `serde(default)` keeps documents saved before this
@@ -68,6 +73,7 @@ impl DocumentData {
             is_favorite: false,
             is_archived: false,
             audio_recordings: Vec::new(),
+            pdf_text_reader: 0,
             search_blocks: Vec::new(),
         }
     }
@@ -131,3 +137,11 @@ impl DocumentData {
         self.pages.last_mut().expect("page just pushed")
     }
 }
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+/// The current PDF text reader. 1 = font-aware (ToUnicode maps through lopdf);
+/// 0 = the byte scanner, which left Korean pages empty or garbled.
+pub const PDF_TEXT_READER: u32 = 1;

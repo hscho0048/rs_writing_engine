@@ -636,3 +636,33 @@ fn garbled_stored_pdf_text_is_dropped_on_load() {
     assert_eq!(engine.document().pages[0].pdf_text, None);
     assert!(engine.search_index().entries.is_empty());
 }
+
+/// Plan §9 ②: pages the byte scanner left empty are read again once by the
+/// font-aware reader; after that an empty page stays read.
+#[test]
+fn pages_an_older_pdf_reader_left_empty_are_read_again_once() {
+    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    document.source_pdf_id = Some("pdf_1".to_string());
+    document.get_page_mut("page_001").unwrap().pdf_text = Some(String::new());
+    let engine = WritingEngine::from_document(document);
+    assert_eq!(engine.document().pages[0].pdf_text, None, "unread again");
+    // Opening alone does not stamp the note (plan §11.4-4): the host does when it
+    // reads the pages again and stores them.
+    assert_eq!(engine.document().pdf_text_reader, 0);
+
+    let mut reread = engine.document().clone();
+    reread.pages[0].pdf_text = Some(String::new());
+    reread.pdf_text_reader = writing_engine::storage::document_data::PDF_TEXT_READER;
+    let again = WritingEngine::from_document(reread);
+    assert_eq!(again.document().pages[0].pdf_text.as_deref(), Some(""), "not a second time");
+}
+
+/// A PDF note with nothing to read again is left exactly as it was loaded.
+#[test]
+fn a_pdf_note_with_nothing_to_reread_is_untouched_on_open() {
+    let mut document = DocumentData::new("document_001", "Notebook", 1080.0, 1920.0);
+    document.source_pdf_id = Some("pdf_1".to_string());
+    document.get_page_mut("page_001").unwrap().pdf_text = Some("본문".to_string());
+    let engine = WritingEngine::from_document(document.clone());
+    assert_eq!(serde_json::to_string(engine.document()).unwrap(), serde_json::to_string(&document).unwrap());
+}
