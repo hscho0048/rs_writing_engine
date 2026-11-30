@@ -13,10 +13,13 @@ const LINE_OVERLAP: f32 = 0.4;
 /// ...and it is no further from the line, sideways, than this many line heights.
 // ponytail: fixed ratio; tune on real pages if wide word spacing splits lines.
 const MAX_GAP_IN_LINE_HEIGHTS: f32 = 3.0;
-/// A stroke taller than this many median stroke heights is drawing, not text.
-// ponytail: fixed ratio from the review's bracket/arrow cases; tune on real pages.
-const MAX_HEIGHT_IN_MEDIANS: f32 = 3.0;
-/// Below this many strokes the median says too little to call one "too tall".
+/// A stroke taller than this many times the page's 90th-percentile stroke
+/// height is drawing, not text. Not the median: Korean has many flat
+/// horizontal strokes, which pull the median so low that 3× it cut real
+/// letters (183 strokes on 60 of 235 library pages; plan §11.3-1).
+// ponytail: fixed ratio, measured on the library (counts_left_out_strokes).
+const MAX_HEIGHT_IN_P90: f32 = 2.0;
+/// Below this many strokes the percentile says too little to call one "too tall".
 const MIN_STROKES_FOR_TALL_CHECK: usize = 4;
 /// Padding around a line's box so ascenders/descenders and stroke width fit.
 pub const LINE_PADDING: f32 = 4.0;
@@ -54,7 +57,7 @@ pub fn group_ink_lines(strokes: &[Stroke]) -> Vec<InkLine> {
     let mut heights: Vec<f32> = order.iter().map(|&index| strokes[index].bounding_box.height).collect();
     if heights.len() >= MIN_STROKES_FOR_TALL_CHECK {
         heights.sort_by(f32::total_cmp);
-        let limit = heights[heights.len() / 2] * MAX_HEIGHT_IN_MEDIANS;
+        let limit = heights[(heights.len() * 9 / 10).min(heights.len() - 1)] * MAX_HEIGHT_IN_P90;
         order.retain(|&index| strokes[index].bounding_box.height <= limit);
     }
     let centre_y = |index: usize| {
@@ -212,11 +215,9 @@ mod tests {
     /// three must not weld rows together; they belong to no line.
     #[test]
     fn a_bracket_or_an_arrow_across_rows_joins_no_line() {
+        // Five rows of eight letter strokes, as a written line has.
         let mut strokes: Vec<Stroke> = (0..5)
-            .flat_map(|row| {
-                let y = row as f32 * 30.0;
-                [stroke(ToolType::Pen, 20.0, y, 8.0), stroke(ToolType::Pen, 35.0, y, 8.0)]
-            })
+            .flat_map(|row| (0..8).map(move |k| stroke(ToolType::Pen, 20.0 + 12.0 * k as f32, row as f32 * 30.0, 8.0)))
             .collect();
         let tall = |x: f32, height: f32| {
             Stroke::new(
@@ -232,7 +233,45 @@ mod tests {
         strokes.push(tall(50.0, 70.0)); // arrow across rows 1-3
         let lines = group_ink_lines(&strokes);
         assert_eq!(lines.len(), 5);
-        assert!(lines.iter().all(|line| line.stroke_indices.len() == 2));
+        assert!(lines.iter().all(|line| line.stroke_indices.len() == 8));
+    }
+
+    /// Manual count on real notes, read only (plan §11.3-1): how many
+    /// handwriting strokes the tall-stroke rule leaves out of every line.
+    /// `INKDESK_NOTES_DIR=<documents dir> cargo test --release --lib counts_left_out_strokes -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a directory of saved notes"]
+    fn counts_left_out_strokes() {
+        let dir = std::env::var("INKDESK_NOTES_DIR").expect("INKDESK_NOTES_DIR");
+        let (mut pages, mut strokes, mut hit_pages, mut left_out, mut worst) = (0, 0, 0, 0, (0, 0));
+        for entry in std::fs::read_dir(dir).unwrap().filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let Ok(document) = serde_json::from_str::<crate::storage::document_data::DocumentData>(
+                &std::fs::read_to_string(&path).unwrap(),
+            ) else {
+                continue;
+            };
+            for page in document.pages.iter().filter(|page| !page.is_deleted) {
+                let ink = page.strokes.iter().filter(|s| is_handwriting(s)).count();
+                if ink == 0 {
+                    continue;
+                }
+                let lined: usize = group_ink_lines(&page.strokes).iter().map(|l| l.stroke_indices.len()).sum();
+                pages += 1;
+                strokes += ink;
+                if ink > lined {
+                    hit_pages += 1;
+                    left_out += ink - lined;
+                    if ink - lined > worst.0 {
+                        worst = (ink - lined, ink);
+                    }
+                }
+            }
+        }
+        println!("{pages} pages, {strokes} strokes: {left_out} strokes left out on {hit_pages} pages (worst page: {} of {})", worst.0, worst.1);
     }
 
     /// Seen by height, the row's right end comes first and its left end is too
