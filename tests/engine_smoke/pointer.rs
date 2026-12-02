@@ -183,6 +183,22 @@ fn explicitly_allowed_primary_touch_can_draw() {
 
 #[test]
 fn palm_rejection_classifies_large_touch_and_pen_overlap() {
+    let mut fingertip_touch = event(
+        InputEventType::PointerDown,
+        PointerType::Touch,
+        10.0,
+        10.0,
+        1,
+    );
+    fingertip_touch.contact_width = Some(48.0);
+    fingertip_touch.contact_height = Some(42.0);
+    fingertip_touch.allow_touch_drawing = true;
+
+    assert_eq!(
+        TouchBlocker::classify(&fingertip_touch, &PointerState::default(), 0),
+        InputDisposition::Draw
+    );
+
     let mut large_touch = event(
         InputEventType::PointerDown,
         PointerType::Touch,
@@ -190,8 +206,8 @@ fn palm_rejection_classifies_large_touch_and_pen_overlap() {
         10.0,
         1,
     );
-    large_touch.contact_width = Some(48.0);
-    large_touch.contact_height = Some(42.0);
+    large_touch.contact_width = Some(72.0);
+    large_touch.contact_height = Some(68.0);
     large_touch.allow_touch_drawing = true;
 
     assert_eq!(

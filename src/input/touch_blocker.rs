@@ -62,7 +62,9 @@ impl TouchBlocker {
     }
 
     fn looks_like_palm(event: &InputEvent) -> bool {
-        const PALM_CONTACT_THRESHOLD: f32 = 32.0;
+        // Match frontend PALM_CONTACT_PX (64.0): Windows touchscreens report
+        // ~38px+ for a normal fingertip, so 32.0 misclassified finger strokes as palms.
+        const PALM_CONTACT_THRESHOLD: f32 = 64.0;
 
         event
             .contact_width
@@ -70,5 +72,42 @@ impl TouchBlocker {
             || event
                 .contact_height
                 .is_some_and(|height| height >= PALM_CONTACT_THRESHOLD)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::input_event::InputEventType;
+
+    fn touch_event_with_size(width: f32, height: f32) -> InputEvent {
+        let mut event = InputEvent::new(
+            InputEventType::PointerDown,
+            "doc",
+            "page",
+            1,
+            PointerType::Touch,
+            10.0,
+            20.0,
+            1_000,
+        );
+        event.allow_touch_drawing = true;
+        event.is_primary = true;
+        event.contact_width = Some(width);
+        event.contact_height = Some(height);
+        event
+    }
+
+    #[test]
+    fn fingertip_sized_touch_draws_while_palm_sized_is_blocked() {
+        let state = PointerState::default();
+        assert_eq!(
+            TouchBlocker::classify(&touch_event_with_size(40.0, 40.0), &state, 200),
+            InputDisposition::Draw
+        );
+        assert_eq!(
+            TouchBlocker::classify(&touch_event_with_size(64.0, 40.0), &state, 200),
+            InputDisposition::Palm
+        );
     }
 }
