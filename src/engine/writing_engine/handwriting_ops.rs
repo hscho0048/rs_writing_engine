@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
-use super::search_ops::entry_is_stale;
+use super::search_ops::{entry_is_stale, is_correction};
 use super::WritingEngine;
 use crate::geometry::Rect;
 use crate::search::handwriting_index::HandwritingIndexEntry;
@@ -54,11 +54,13 @@ impl WritingEngine {
     pub fn next_unindexed_handwriting_line(&mut self, page_id: &str) -> Option<HandwritingLine> {
         self.tidy_page_entries(page_id);
         let page = self.live_page(page_id)?;
+        let present: HashSet<&str> = page.strokes.iter().map(|stroke| stroke.stroke_id.as_str()).collect();
         let covered: HashSet<&str> = self
             .search_index
             .entries
             .iter()
-            .filter(|entry| entry.page_id == page_id)
+            // A hidden (stale) correction covers nothing.
+            .filter(|entry| entry.page_id == page_id && !entry_is_stale(entry, Some(&present)))
             .flat_map(|entry| entry.stroke_ids.iter().map(String::as_str))
             .collect();
         group_ink_lines(&page.strokes)
@@ -104,7 +106,7 @@ impl WritingEngine {
         if line.stroke_ids.is_empty() || !line.stroke_ids.iter().all(|id| present.contains(id.as_str())) {
             return false;
         }
-        self.search_index.put_stroke_entry(HandwritingIndexEntry {
+        let entry = HandwritingIndexEntry {
             page_id: line.page_id.clone(),
             block_id: format!("{HANDWRITING_LINE_PREFIX}{}", line.stroke_ids[0]),
             text: text.trim().to_string(),
@@ -112,8 +114,8 @@ impl WritingEngine {
             bbox: line.bbox,
             stroke_ids: line.stroke_ids.clone(),
             folded: Default::default(),
-        });
-        self.mirror_search_index_into_document();
+        };
+        self.store_keeping_hidden_corrections(|index| index.put_stroke_entry(entry));
         true
     }
 
@@ -159,7 +161,12 @@ impl WritingEngine {
                 continue;
             }
             if entry_is_stale(&entry, ids) {
-                changed = true;
+                // A correction waits for an undo to bring its ink back.
+                if is_correction(&entry) {
+                    kept.push(entry);
+                } else {
+                    changed = true;
+                }
                 continue;
             }
             let fitted = fitted_bbox(page, &entry.stroke_ids);
@@ -169,6 +176,19 @@ impl WritingEngine {
             }
             kept.push(entry);
         }
+        // A correction whose ink is back wins over what was read in between.
+        let corrected: HashSet<String> = kept
+            .iter()
+            .filter(|entry| entry.page_id == page_id && is_correction(entry) && !entry_is_stale(entry, ids))
+            .flat_map(|entry| entry.stroke_ids.iter().cloned())
+            .collect();
+        let before = kept.len();
+        kept.retain(|entry| {
+            entry.page_id != page_id
+                || is_correction(entry)
+                || !entry.stroke_ids.iter().any(|id| corrected.contains(id))
+        });
+        changed |= kept.len() != before;
         self.search_index.entries = kept;
         if changed {
             self.mirror_search_index_into_document();

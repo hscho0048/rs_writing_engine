@@ -1,12 +1,10 @@
 use super::search_ops::{entry_is_stale, stroke_ids_by_page};
 use super::WritingEngine;
-use crate::geometry::Rect;
 use crate::history::undo_redo_manager::UndoRedoManager;
 use crate::pdf::pdf_text::looks_garbled;
 use crate::input::pointer_state::PointerState;
-use crate::search::ocr_result::OcrResult;
 use crate::search::search_index::SearchIndex;
-use crate::storage::document_data::DocumentData;
+use crate::storage::document_data::{pdf_text_result, DocumentData};
 use crate::stroke::stroke::reserve_stroke_sequence_after;
 use crate::stroke::stroke_style::StrokeStyle;
 use crate::tool::tool_type::ToolType;
@@ -60,6 +58,7 @@ impl WritingEngine {
             palm_rejection_ms: 0,
             current_tool: ToolType::Pen,
             current_style: StrokeStyle::default(),
+            tool_styles: Default::default(),
             active_stroke: None,
             active_stroke_builder: None,
             active_eraser_positions: std::collections::HashMap::new(),
@@ -105,6 +104,10 @@ impl WritingEngine {
         &self.current_document
     }
 
+    pub(crate) fn into_document(self) -> DocumentData {
+        self.current_document
+    }
+
     pub fn document_mut(&mut self) -> &mut DocumentData {
         &mut self.current_document
     }
@@ -129,14 +132,7 @@ fn search_index_from_document_pdf_text(document: &DocumentData) -> SearchIndex {
         else {
             continue;
         };
-        search_index.apply_ocr_result(OcrResult {
-            page_id: page.page_id.clone(),
-            block_id: PDF_TEXT_BLOCK_ID.to_string(),
-            text: text.to_string(),
-            confidence: 1.0,
-            bbox: Rect::new(0.0, 0.0, page.width, page.height),
-            stroke_ids: Vec::new(),
-        });
+        search_index.apply_ocr_result(pdf_text_result(page, text));
     }
     search_index
 }

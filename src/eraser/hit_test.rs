@@ -2,6 +2,13 @@ use crate::geometry::Point;
 use crate::stroke::stroke::Stroke;
 
 pub fn stroke_intersects_circle(stroke: &Stroke, center: Point, radius: f32) -> bool {
+    // Typed text is one anchor point under a box of glyphs; its style width is a
+    // font size, not ink to pad by.
+    if let Some(text) = stroke.text_extent() {
+        let dx = (text.x - center.x).max(center.x - text.right()).max(0.0);
+        let dy = (text.y - center.y).max(center.y - text.bottom()).max(0.0);
+        return dx.hypot(dy) <= radius;
+    }
     let effective_radius = radius + stroke.style.width * 0.5;
     let hit_rect = crate::geometry::Rect::new(
         center.x - effective_radius,

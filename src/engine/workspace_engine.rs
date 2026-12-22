@@ -61,7 +61,8 @@ impl WorkspaceEngine {
         if self.active_document_id.as_deref() == Some(document_id) {
             self.active_document_id = self.documents.keys().next().cloned();
         }
-        Ok(engine.document().clone())
+        // Moved out, not cloned: a large note closes on the UI thread.
+        Ok(engine.into_document())
     }
 
     pub fn set_active_document(&mut self, document_id: &str) -> Result<(), WorkspaceError> {

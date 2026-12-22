@@ -39,25 +39,47 @@ impl WritingEngine {
                 page_id,
                 original,
                 replacements,
-            } => self.undo_stroke_replacement(page_id, original, replacements),
+                landing_index,
+            } => self.undo_stroke_replacement(page_id, original, replacements, *landing_index),
             Command::UpdateStroke {
                 page_id,
                 before,
                 after,
             } => self.swap_updated_stroke(page_id, after, before),
-            // Undo a reorder by moving the page back to its original visible index.
-            // Content rides on the PageData, so only order changes; stamp the packet
-            // with the moved page's id so the frontend follows it.
+            // Undo a reorder by putting the page back in its original slot among
+            // ALL pages: a visible index cannot say which side of a soft-deleted
+            // page it was on. Content rides on the PageData, so only order changes;
+            // stamp the packet with the moved page's id so the frontend follows it.
             Command::ReorderPage {
                 page_id,
                 from_index,
+                from_position,
                 ..
             } => {
-                self.move_page(page_id, *from_index);
+                let pages = &mut self.current_document.pages;
+                match (pages.iter().position(|page| &page.page_id == page_id), from_position) {
+                    (Some(current), Some(position)) => {
+                        let page = pages.remove(current);
+                        pages.insert((*position).min(pages.len()), page);
+                    }
+                    _ => {
+                        self.move_page(page_id, *from_index);
+                    }
+                }
                 RenderPacket::empty(page_id.clone(), self.bump_revision())
             }
-            Command::AddPage { page_id, .. } => {
+            Command::AddPage {
+                page_id,
+                previous_page_id,
+                ..
+            } => {
+                let viewing_it = &self.current_page_id == page_id;
                 self.remove_page_hard(page_id);
+                if let Some(previous) = previous_page_id.as_deref().filter(|_| viewing_it) {
+                    if self.current_document.get_page(previous).is_some() {
+                        self.current_page_id = previous.to_string();
+                    }
+                }
                 RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
             }
             Command::DeletePage { page_id } => {
@@ -173,6 +195,7 @@ impl WritingEngine {
         page_id: &str,
         original: &Stroke,
         replacements: &[Stroke],
+        landing_index: Option<usize>,
     ) -> RenderPacket {
         let replacement_ids: Vec<String> = replacements
             .iter()
@@ -184,10 +207,11 @@ impl WritingEngine {
             .collect();
         dirty_rects.push(original.bounding_box);
         if let Some(page) = self.current_document.get_page_mut(page_id) {
-            let insert_at = page
-                .strokes
-                .iter()
-                .position(|stroke| replacement_ids.contains(&stroke.stroke_id));
+            let insert_at = landing_index.or_else(|| {
+                page.strokes
+                    .iter()
+                    .position(|stroke| replacement_ids.contains(&stroke.stroke_id))
+            });
             page.remove_strokes_by_ids(&replacement_ids);
             match insert_at {
                 Some(index) => page.insert_stroke_at(index, original.clone()),
@@ -257,6 +281,7 @@ impl WritingEngine {
                 page_id,
                 original,
                 replacements,
+                ..
             } => {
                 let mut dirty_rects = vec![original.bounding_box];
                 dirty_rects.extend(replacements.iter().map(|stroke| stroke.bounding_box));
@@ -287,6 +312,7 @@ impl WritingEngine {
                 page_id,
                 visible_index,
                 snapshot,
+                ..
             } => {
                 self.insert_snapshot(snapshot, *visible_index);
                 self.current_page_id = page_id.clone();

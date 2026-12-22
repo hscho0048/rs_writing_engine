@@ -11,7 +11,7 @@ use std::os::raw::c_char;
 use std::ptr;
 
 use crate::engine::workspace_engine::WorkspaceEngine;
-use crate::render::reference::render_page;
+use crate::render::reference::{output_fits, render_page};
 
 use super::support::{guard_ptr, read_optional_c_string};
 
@@ -70,6 +70,9 @@ pub unsafe extern "C" fn writing_engine_render_page_rgba(
             return ptr::null_mut();
         };
 
+        if !output_fits(page_width, page_height, scale) {
+            return ptr::null_mut();
+        }
         let pixmap = render_page(&packet.render_items, page_width, page_height, scale);
         unsafe {
             *out_w = pixmap.width();

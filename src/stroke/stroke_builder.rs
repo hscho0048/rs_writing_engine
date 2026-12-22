@@ -2,7 +2,7 @@ use crate::tool::tool_type::ToolType;
 
 use crate::geometry::Rect;
 
-use super::stroke::{next_stroke_id, Stroke};
+use super::stroke::{effective_opacity, next_stroke_id, Stroke};
 use super::stroke_point::StrokePoint;
 use super::stroke_smoothing;
 use super::stroke_style::StrokeStyle;
@@ -167,6 +167,14 @@ impl StrokeBuilder {
             stroke.bounding_box = bounds.inflate(self.style.bounds_pad(&self.tool_type));
         }
         Some(self.apply_audio_metadata(stroke))
+    }
+
+    /// The whole stroke's `Stroke::effective_opacity`, for a preview delta, which
+    /// holds only the tail.
+    // ponytail: O(points) per packet, only for a tilting pencil; keep a running
+    // shade sum if long shading strokes lag.
+    pub(crate) fn opacity(&self) -> f32 {
+        effective_opacity(&self.tool_type, &self.style, &self.smoothed_points)
     }
 
     pub fn mark_preview_emitted(&mut self) {

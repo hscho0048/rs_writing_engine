@@ -13,12 +13,38 @@ use crate::tool::tool_type::ToolType;
 
 impl WritingEngine {
     pub fn apply_ocr_result(&mut self, result: OcrResult) {
-        self.search_index.apply_ocr_result(result);
-        self.mirror_search_index_into_document();
+        self.store_keeping_hidden_corrections(|index| index.apply_ocr_result(result));
     }
 
     pub fn apply_ocr_results(&mut self, results: impl IntoIterator<Item = OcrResult>) {
-        self.search_index.apply_ocr_results(results);
+        self.store_keeping_hidden_corrections(|index| index.apply_ocr_results(results));
+    }
+
+    /// Runs `store` with the hidden corrections out of its reach, then mirrors the
+    /// index. A correction whose ink is partly erased is not dead (undo brings the
+    /// ink back), so a new guess sharing its strokes or block id must not replace
+    /// it. A new correction of the same ink does.
+    pub(super) fn store_keeping_hidden_corrections(&mut self, store: impl FnOnce(&mut SearchIndex)) {
+        let pages = stroke_ids_by_page(&self.current_document, &self.search_index.entries);
+        let (hidden, visible): (Vec<_>, Vec<_>) = std::mem::take(&mut self.search_index.entries)
+            .into_iter()
+            .partition(|entry| {
+                is_correction(entry) && entry_is_stale(entry, pages.get(entry.page_id.as_str()))
+            });
+        self.search_index.entries = visible;
+        store(&mut self.search_index);
+        for mut entry in hidden {
+            let same_page = || self.search_index.entries.iter().filter(|other| other.page_id == entry.page_id);
+            if same_page().any(|other| {
+                is_correction(other) && other.stroke_ids.iter().any(|id| entry.stroke_ids.contains(id))
+            }) {
+                continue;
+            }
+            if same_page().any(|other| other.block_id == entry.block_id) {
+                entry.block_id = format!("{}~{}", entry.block_id, entry.stroke_ids[0]);
+            }
+            self.search_index.entries.push(entry);
+        }
         self.mirror_search_index_into_document();
     }
 
@@ -87,10 +113,16 @@ impl WritingEngine {
     }
 }
 
+/// A line a person corrected in the OCR panel, as opposed to a model's guess.
+pub(super) fn is_correction(entry: &HandwritingIndexEntry) -> bool {
+    entry.confidence >= 1.0 && !entry.stroke_ids.is_empty()
+}
+
 /// Whether `entry` names ink that is gone: a block whose page no longer exists,
 /// or an OCR line any of whose strokes was erased, split (the pieces get new
-/// ids) or converted to text. Such an entry is dead for good — the next
-/// recognition writes a fresh one — so it is dropped, not hidden.
+/// ids) or converted to text. A model's guess is then dropped, the next
+/// recognition writes a fresh one; a correction is only hidden until reload,
+/// because undo can bring its ink back.
 /// Called with the page's stroke ids; `None` = the page does not exist.
 pub(super) fn entry_is_stale(entry: &HandwritingIndexEntry, page_stroke_ids: Option<&HashSet<&str>>) -> bool {
     match page_stroke_ids {

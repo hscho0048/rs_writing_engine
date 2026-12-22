@@ -236,6 +236,18 @@ impl RenderPacket {
         }
 
         self.page_id = packet.page_id;
+        // A host applies deletions first and items after, so an item an earlier
+        // packet added and this one deletes would come back as a ghost.
+        if !packet.deleted_stroke_ids.is_empty() || !packet.discarded_stroke_ids.is_empty() {
+            let gone: std::collections::HashSet<&str> = packet
+                .deleted_stroke_ids
+                .iter()
+                .chain(&packet.discarded_stroke_ids)
+                .map(String::as_str)
+                .collect();
+            self.render_items
+                .retain(|item| !gone.contains(item.stroke_id.as_str()));
+        }
         self.render_items.extend(packet.render_items);
         self.dirty_regions.extend(packet.dirty_regions);
         self.deleted_stroke_ids.extend(packet.deleted_stroke_ids);

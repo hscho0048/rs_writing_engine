@@ -68,6 +68,14 @@ mod path;
 pub use color::{parse_color, Rgba};
 pub use path::parse_path;
 
+/// Whether a host may ask for this page at `scale`. A much larger buffer cannot
+/// be allocated, and a failed allocation aborts the process (no panic guard
+/// catches it).
+pub fn output_fits(page_w: f32, page_h: f32, scale: f32) -> bool {
+    const MAX_SIDE: f32 = 16_384.0;
+    (page_w * scale).ceil() <= MAX_SIDE && (page_h * scale).ceil() <= MAX_SIDE
+}
+
 /// Rasterize one page of committed ink onto a transparent surface.
 ///
 /// The pixmap is `ceil(page_w * scale)` by `ceil(page_h * scale)`; every item is

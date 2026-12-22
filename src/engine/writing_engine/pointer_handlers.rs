@@ -1,17 +1,30 @@
 use super::{ActiveStroke, WritingEngine};
 use crate::eraser::scribble::{is_scribble, scribble_targets};
 use crate::geometry::{clamp_coordinate, clamp_dimension, Point};
+use crate::history::command::Command;
 use crate::input::input_event::{InputEvent, InputEventType, PointerType};
 use crate::input::touch_blocker::{InputDisposition, TouchBlocker};
 use crate::pdf::pdf_export_model::PdfExportOptions;
 use crate::pdf::pdf_writer::{export_document_to_pdf, PdfExportError};
 use crate::render::render_packet::RenderPacket;
 use crate::shape::hold_snap::HoldSnap;
+use crate::storage::document_data::{is_newer_storage_version, DocumentData};
 use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::stroke::stroke_point::StrokePoint;
 use crate::stroke::stroke_style::StrokeStyle;
 use crate::tool::tool_type::ToolType;
 use crate::transform::coordinate_mapper::screen_to_page;
+
+/// The page whose z-order undoing `command` changes, if any.
+fn restored_z_order_page(command: &Command) -> Option<&str> {
+    match command {
+        Command::DeleteStroke { page_id, .. }
+        | Command::DeleteImages { page_id, .. }
+        | Command::ReplaceStroke { page_id, .. } => Some(page_id),
+        Command::Batch { commands } => commands.iter().find_map(restored_z_order_page),
+        _ => None,
+    }
+}
 
 impl WritingEngine {
     /// Event coordinates in page space, clamped into the finite range.
@@ -55,7 +68,14 @@ impl WritingEngine {
         let pointer_id = event.pointer_id;
         match Self::temporary_tool_for_event(event) {
             Some(tool) => {
-                let mut style = Self::default_style_for_tool(&tool);
+                // The eraser and lasso keep their defaults: the remap is a
+                // momentary action, not a return to the tool as last set up.
+                let mut style = self
+                    .tool_styles
+                    .get(&tool)
+                    .filter(|_| !matches!(tool, ToolType::Eraser | ToolType::Lasso))
+                    .cloned()
+                    .unwrap_or_else(|| Self::default_style_for_tool(&tool));
                 if let Some(width) = event.temporary_tool_width {
                     style.width = clamp_dimension(width, style.width).max(0.1);
                 }
@@ -121,15 +141,47 @@ impl WritingEngine {
             self.current_page_id = event.page_id.clone();
         }
 
-        let disposition = TouchBlocker::classify(
-            &event,
-            &self.pointer_state,
-            self.palm_rejection_ms,
-        );
+        // Palm or not is decided once, at pen-down: a contact that widens (or a
+        // palm that shrinks) later must not cut a stroke short or start one.
+        let is_down = matches!(event.event_type, InputEventType::PointerDown);
+        let owns_stroke = !is_down
+            && self
+                .active_stroke
+                .as_ref()
+                .is_some_and(|active| active.pointer_id == event.pointer_id);
+        let accepted = owns_stroke
+            || matches!(
+                TouchBlocker::classify(&event, &self.pointer_state, self.palm_rejection_ms),
+                InputDisposition::Draw
+            );
 
         self.pointer_state.update(&event);
 
-        if !matches!(disposition, InputDisposition::Draw) {
+        if !accepted {
+            // A rejected down must not leave an older stroke of the same
+            // pointer for its later events to continue.
+            if is_down
+                && self
+                    .active_stroke
+                    .as_ref()
+                    .is_some_and(|active| active.pointer_id == event.pointer_id)
+            {
+                self.active_stroke = None;
+                self.active_eraser_positions.remove(&event.pointer_id);
+                return self
+                    .discard_builder()
+                    .unwrap_or_else(|| self.empty_event_packet(&event));
+            }
+            return self.empty_event_packet(&event);
+        }
+        // A move or lift with no stroke in flight (its down was rejected, or
+        // never arrived) must not erase or draw anything.
+        if self.active_stroke.is_none()
+            && matches!(
+                event.event_type,
+                InputEventType::PointerMove | InputEventType::PointerUp
+            )
+        {
             return self.empty_event_packet(&event);
         }
 
@@ -140,7 +192,6 @@ impl WritingEngine {
         // then got an empty packet — its ink lost and the host's stroke owner
         // never released. Another pointer's move/up/cancel/leave is now answered
         // with an empty packet and leaves the stroke alone.
-        let is_down = matches!(event.event_type, InputEventType::PointerDown);
         if !is_down
             && self
                 .active_stroke
@@ -156,6 +207,9 @@ impl WritingEngine {
         // and would wedge the pen for good whenever an owner's terminal event is
         // lost. See CONTRACT.md, "A stroke owns its tool".
         let superseded = if is_down { self.discard_builder() } else { None };
+        if is_down {
+            self.undo_redo_manager.end_gesture();
+        }
 
         // v2-3: the tool is NOT read off the event. It used to be — every event
         // carried `tool_type` and this synced from it — and because `set_tool`
@@ -209,6 +263,7 @@ impl WritingEngine {
         std::mem::swap(&mut self.current_tool, &mut active.tool);
         std::mem::swap(&mut self.current_style, &mut active.style);
         if ends_stroke {
+            self.undo_redo_manager.end_gesture();
             self.active_stroke = None;
         } else if latched {
             self.active_stroke = Some(active);
@@ -223,11 +278,26 @@ impl WritingEngine {
         }
     }
 
+    /// With a stroke in flight (a native pen still down), undo is about that
+    /// stroke: it is thrown away and history stays. Popping history instead
+    /// would remove the stroke before it, and the pen-up would then wipe redo.
     pub fn undo(&mut self) -> RenderPacket {
+        if let Some(discarded) = self.discard_builder() {
+            self.active_stroke = None;
+            return discarded;
+        }
         let Some(command) = self.undo_redo_manager.pop_undo() else {
             return self.empty_current_page_packet();
         };
-        let packet = self.apply_undo(&command);
+        let mut packet = self.apply_undo(&command);
+        // A restored stroke or image goes back at its real z position, which an
+        // incremental packet cannot say (the host appends). Send the page, after
+        // the whole command so no half-undone batch is painted.
+        if let Some(page_id) = restored_z_order_page(&command) {
+            if self.current_document.get_page(page_id).is_some() {
+                packet = self.render_page(page_id);
+            }
+        }
         self.undo_redo_manager.push_redo(command);
         packet
     }
@@ -236,9 +306,30 @@ impl WritingEngine {
         let Some(command) = self.undo_redo_manager.pop_redo() else {
             return self.empty_current_page_packet();
         };
-        let packet = self.apply_redo(&command);
+        let drawing_on = self.page_being_drawn_on();
+        let mut packet = self.apply_redo(&command);
         self.undo_redo_manager.push_undo(command);
+        self.discard_orphaned_stroke(drawing_on, &mut packet);
         packet
+    }
+
+    /// The page of the stroke in flight, when it is in the note.
+    fn page_being_drawn_on(&self) -> Option<String> {
+        let (page_id, ..) = self.active_stroke_builder.as_ref()?.discarded_preview();
+        self.current_document.get_page(&page_id).is_some().then_some(page_id)
+    }
+
+    /// Redo can take the page from under the stroke being drawn. Throw the
+    /// stroke away, or pen-up would bring the page back.
+    fn discard_orphaned_stroke(&mut self, drawing_on: Option<String>, packet: &mut RenderPacket) {
+        let Some(page_id) = drawing_on else { return };
+        if self.current_document.get_page(&page_id).is_some() {
+            return;
+        }
+        self.active_stroke = None;
+        if let Some(discarded) = self.discard_builder() {
+            packet.discarded_stroke_ids.extend(discarded.discarded_stroke_ids);
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -255,8 +346,16 @@ impl WritingEngine {
         serde_json::to_string(&self.current_document)
     }
 
+    /// Refuses a note saved by a newer build: saving it here would drop the
+    /// fields this build does not know.
     pub fn load_document_json(json: &str) -> Result<Self, serde_json::Error> {
-        let document = serde_json::from_str(json)?;
+        let document: DocumentData = serde_json::from_str(json)?;
+        if is_newer_storage_version(&document.storage_version) {
+            return Err(serde::de::Error::custom(format!(
+                "note saved by a newer version (storage {})",
+                document.storage_version
+            )));
+        }
         Ok(Self::from_document(document))
     }
 
@@ -370,12 +469,18 @@ impl WritingEngine {
                 let start_index = builder
                     .preview_emitted_point_count()
                     .saturating_sub(preview_delta.points.len());
-                RenderPacket::from_stroke_segment(
+                let opacity = builder.opacity();
+                let mut packet = RenderPacket::from_stroke_segment(
                     &preview_delta,
                     start_index,
                     true,
                     self.bump_revision(),
-                )
+                );
+                // The host applies it to the whole wet stroke.
+                if let Some(item) = packet.render_items.first_mut() {
+                    item.opacity = opacity;
+                }
+                packet
             }
             InputEventType::PointerUp => {
                 let Some(mut builder) = self.active_stroke_builder.take() else {

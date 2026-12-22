@@ -116,9 +116,46 @@ impl Stroke {
         }
     }
 
+    /// The box typed text covers, as the hosts draw it (render-painters.js):
+    /// top-left anchor, at least 14 px, 1.25 line height, turned about the
+    /// anchor by `text_rotation`. `None` for ink and empty anchors.
+    pub fn text_extent(&self) -> Option<Rect> {
+        if !matches!(self.tool_type, ToolType::Text) {
+            return None;
+        }
+        let text = self.text.as_deref().filter(|text| !text.is_empty())?;
+        let anchor = self.points.first()?;
+        let size = self.style.width.max(14.0);
+        // ponytail: estimated advances (CJK and other wide scripts 1 em, the
+        // rest 0.6 em); the engine has no font to measure with.
+        let advance = |c: char| if c >= '\u{1100}' { 1.0 } else { 0.6 };
+        let longest = text
+            .split('\n')
+            .map(|line| line.chars().map(advance).sum::<f32>())
+            .fold(0.0, f32::max);
+        let width = (longest * size).max(size);
+        let height = text.split('\n').count() as f32 * size * 1.25;
+        let (x, y) = (anchor.x, anchor.y);
+        Some(match self.text_rotation.rem_euclid(360.0) as u32 {
+            90 => Rect::new(x - height, y, height, width),
+            180 => Rect::new(x - width, y - height, width, height),
+            270 => Rect::new(x, y - width, height, width),
+            _ => Rect::new(x, y, width, height),
+        })
+    }
+
+    /// What hit tests and selection boxes use. `bounding_box` already is that
+    /// for ink; text saved before `text_extent` existed still carries the
+    /// anchor's box, and rewriting it on load would dirty every such note.
+    pub fn hit_bounds(&self) -> Rect {
+        self.text_extent().unwrap_or(self.bounding_box)
+    }
+
     pub fn refresh_metrics(&mut self) {
-        self.bounding_box = stroke_metrics::bounding_box(&self.points)
-            .inflate(self.style.bounds_pad(&self.tool_type));
+        self.bounding_box = self.text_extent().unwrap_or_else(|| {
+            stroke_metrics::bounding_box(&self.points)
+                .inflate(self.style.bounds_pad(&self.tool_type))
+        });
         // Geometry/width changed, so the cached tessellation is now stale.
         self.tessellation.invalidate();
     }
@@ -128,21 +165,22 @@ impl Stroke {
     /// so a writing grip keeps its full opacity. Everything else is
     /// `style.opacity` unchanged.
     pub fn effective_opacity(&self) -> f32 {
-        if !self.style.tilt_dynamics_active()
-            || !matches!(self.tool_type, ToolType::Pencil)
-            || self.points.is_empty()
-        {
-            return self.style.opacity;
-        }
-        let total: f32 = self
-            .points
-            .iter()
-            .map(|point| shade_amount(tilt_orientation(point).1))
-            .sum();
-        self.style.opacity * (1.0 - PENCIL_SHADE_FADE * total / self.points.len() as f32)
+        effective_opacity(&self.tool_type, &self.style, &self.points)
     }
 
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }
 }
+/// The body of [`Stroke::effective_opacity`], shared with the stroke builder.
+pub(crate) fn effective_opacity(tool: &ToolType, style: &StrokeStyle, points: &[StrokePoint]) -> f32 {
+    if !style.tilt_dynamics_active() || !matches!(tool, ToolType::Pencil) || points.is_empty() {
+        return style.opacity;
+    }
+    let total: f32 = points
+        .iter()
+        .map(|point| shade_amount(tilt_orientation(point).1))
+        .sum();
+    style.opacity * (1.0 - PENCIL_SHADE_FADE * total / points.len() as f32)
+}
+

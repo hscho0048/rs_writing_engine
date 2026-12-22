@@ -1,6 +1,7 @@
 use super::WritingEngine;
 use crate::history::command::Command;
 use crate::render::render_packet::RenderPacket;
+use crate::storage::document_data::pdf_text_result;
 use crate::storage::page_data::PageData;
 
 impl WritingEngine {
@@ -43,11 +44,11 @@ impl WritingEngine {
             .find(|page| page.page_id == page_id)
             .is_some_and(|page| page.is_deleted);
         self.current_document.ensure_page(&page_id, width, height);
-        self.current_page_id = page_id.clone();
+        let previous_page_id = std::mem::replace(&mut self.current_page_id, page_id.clone());
         // Reviving a soft-deleted id through `ensure_page` is a restore and is
         // recorded as one, so history never holds a stale DeletePage.
         if is_new {
-            self.record_add_page(&page_id);
+            self.record_add_page(&page_id, previous_page_id);
         } else if was_deleted {
             self.undo_redo_manager.record(Command::RestorePage {
                 page_id: page_id.clone(),
@@ -58,7 +59,7 @@ impl WritingEngine {
 
     /// Snapshot a just-created page into history. Must be called after the page
     /// is at its final position.
-    pub(super) fn record_add_page(&mut self, page_id: &str) {
+    pub(super) fn record_add_page(&mut self, page_id: &str, previous_page_id: String) {
         let Some(visible_index) = self.visible_index_of(page_id) else {
             return;
         };
@@ -69,6 +70,7 @@ impl WritingEngine {
             page_id: page_id.to_string(),
             visible_index,
             snapshot: Box::new(snapshot),
+            previous_page_id: Some(previous_page_id),
         });
     }
 
@@ -90,15 +92,19 @@ impl WritingEngine {
     /// Physically remove a page (any state). Used only by AddPage undo — user
     /// deletes are soft. Moves the current page off the removed one.
     pub(super) fn remove_page_hard(&mut self, page_id: &str) -> bool {
-        let before = self.current_document.pages.len();
-        self.current_document
+        let Some(position) = self
+            .current_document
             .pages
-            .retain(|page| page.page_id != page_id);
-        let removed = self.current_document.pages.len() != before;
-        if removed && self.current_page_id == page_id {
-            self.settle_current_page();
+            .iter()
+            .position(|page| page.page_id == page_id)
+        else {
+            return false;
+        };
+        self.current_document.pages.remove(position);
+        if self.current_page_id == page_id {
+            self.settle_current_page_at(position);
         }
-        removed
+        true
     }
 
     /// Re-insert a snapshot at a visible index (AddPage redo). No-op if the id
@@ -116,20 +122,30 @@ impl WritingEngine {
         self.move_page(&snapshot.page_id, visible_index);
     }
 
-    /// Point `current_page_id` at the first visible page when it no longer
-    /// resolves (same rule soft delete has always used).
+    /// Move `current_page_id` to a neighbouring visible page when it no longer
+    /// resolves, so deleting or un-adding a page stays near where the user was.
     pub(super) fn settle_current_page(&mut self) {
-        let still_visible = self
-            .current_document
-            .get_page(&self.current_page_id)
-            .is_some();
-        if still_visible {
+        if self.current_document.get_page(&self.current_page_id).is_some() {
             return;
         }
-        self.current_page_id = self
+        let position = self
             .current_document
             .pages
             .iter()
+            .position(|page| page.page_id == self.current_page_id)
+            .unwrap_or(0);
+        self.settle_current_page_at(position);
+    }
+
+    /// The nearest visible page before physical slot `position`, else the first
+    /// visible one from it on.
+    fn settle_current_page_at(&mut self, position: usize) {
+        let pages = &self.current_document.pages;
+        let position = position.min(pages.len());
+        self.current_page_id = pages[..position]
+            .iter()
+            .rev()
+            .chain(&pages[position..])
             .find(|page| !page.is_deleted)
             .map(|page| page.page_id.clone())
             .unwrap_or_else(|| "page_001".to_string());
@@ -170,8 +186,8 @@ impl WritingEngine {
             .pages
             .push(PageData::new(page_id.to_string(), width, height));
         self.move_page(page_id, target);
-        self.current_page_id = page_id.to_string();
-        self.record_add_page(page_id);
+        let previous_page_id = std::mem::replace(&mut self.current_page_id, page_id.to_string());
+        self.record_add_page(page_id, previous_page_id);
         Some(RenderPacket::full_page(page_id.to_string(), &[], self.bump_revision()))
     }
 
@@ -183,9 +199,13 @@ impl WritingEngine {
         }
         let source_index = self.visible_index_of(source_page_id)?;
         let copy = self.current_document.get_page(source_page_id)?.cloned_as(new_page_id);
+        // Nothing else will index the copy: its pdf_text counts as already read.
+        if let Some(text) = copy.pdf_text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+            self.search_index.apply_ocr_result(pdf_text_result(&copy, text));
+        }
         self.current_document.pages.push(copy);
         self.move_page(new_page_id, source_index + 1);
-        self.record_add_page(new_page_id);
+        self.record_add_page(new_page_id, self.current_page_id.clone());
         // set_current_page selects the copy and returns its full-page packet.
         Some(self.set_current_page(new_page_id))
     }
@@ -281,6 +301,7 @@ impl WritingEngine {
     /// Unknown or deleted pages return false. Successful moves are undoable; no-op
     /// moves do not create history entries.
     pub fn reorder_page(&mut self, page_id: &str, to_index: usize) -> bool {
+        let from_position = self.current_document.pages.iter().position(|page| page.page_id == page_id);
         match self.move_page(page_id, to_index) {
             // Record with the LANDED visible index so redo lands exactly where the
             // original move did (even when `to_index` ran past the last page). A no-op
@@ -292,6 +313,7 @@ impl WritingEngine {
                         page_id: page_id.to_string(),
                         from_index,
                         to_index,
+                        from_position,
                     });
                 }
                 true
@@ -332,6 +354,10 @@ impl WritingEngine {
                 break;
             }
             to_visible += 1;
+        }
+        // Landing where it already was must not hop over soft-deleted neighbours.
+        if to_visible == from_visible {
+            insert_at = source;
         }
         self.current_document.pages.insert(insert_at, page);
         Some((from_visible, to_visible))

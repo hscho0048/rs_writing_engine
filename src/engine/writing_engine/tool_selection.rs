@@ -60,6 +60,8 @@ impl WritingEngine {
         style.opacity = clamp_ratio(style.opacity, 0.0, 1.0, 1.0);
         style.smoothing_level = clamp_ratio(style.smoothing_level, 0.0, 1.0, 0.0);
         style.pressure_sensitivity = clamp_ratio(style.pressure_sensitivity, 0.0, 3.0, 1.0);
+        self.tool_styles
+            .insert(self.current_tool.clone(), style.clone());
         self.current_style = style;
     }
 

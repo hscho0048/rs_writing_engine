@@ -28,6 +28,11 @@ pub enum Command {
         page_id: String,
         original: Stroke,
         replacements: Vec<Stroke>,
+        /// Where the first piece landed (the original's slot, shifted by the
+        /// replacements ahead of it). Undo puts the original back there even
+        /// when no piece is left to mark the spot.
+        #[serde(default)]
+        landing_index: Option<usize>,
     },
     UpdateStroke {
         page_id: String,
@@ -41,6 +46,10 @@ pub enum Command {
         page_id: String,
         visible_index: usize,
         snapshot: Box<PageData>,
+        /// The page that was current before this one was added; undo goes
+        /// back to it.
+        #[serde(default)]
+        previous_page_id: Option<String>,
     },
     DeletePage {
         page_id: String,
@@ -59,6 +68,9 @@ pub enum Command {
         page_id: String,
         from_index: usize,
         to_index: usize,
+        /// Where the page sat among ALL pages, soft-deleted ones included.
+        #[serde(default)]
+        from_position: Option<usize>,
     },
     AddImage {
         page_id: String,

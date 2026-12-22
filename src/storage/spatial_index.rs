@@ -64,7 +64,7 @@ fn build(strokes: &[Stroke]) -> Grid {
 }
 
 fn insert(grid: &mut Grid, index: usize, stroke: &Stroke) {
-    let (x0, y0, x1, y1) = cell_bounds(&stroke.bounding_box);
+    let (x0, y0, x1, y1) = cell_bounds(&stroke.hit_bounds());
     if cell_span(x0, y0, x1, y1).is_none() {
         grid.oversized.push(index);
         return;

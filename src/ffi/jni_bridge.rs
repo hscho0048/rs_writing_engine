@@ -35,6 +35,13 @@ fn answer<'local>(env: &JNIEnv<'local>, value: String) -> JString<'local> {
         .unwrap_or_else(|_| unsafe { JString::from_raw(std::ptr::null_mut()) })
 }
 
+/// A panic leaving an `extern "system"` function aborts the host process, so
+/// answer with the error JSON instead (the C ABI's `guard_string`).
+fn guard(f: impl FnOnce() -> String) -> String {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| error("internal panic"))
+}
+
 fn read(env: &mut JNIEnv, value: &JString) -> Option<String> {
     env.get_string(value).ok().map(|text| text.into())
 }
@@ -95,10 +102,10 @@ pub unsafe extern "system" fn Java_com_inkdesk_engine_WritingEngine_openNewDocum
         return answer(&env, error("null workspace or document_id"));
     };
     let title = read(&mut env, &title).unwrap_or_else(|| "Untitled".to_string());
-    let value = match workspace.open_new_document(document_id, title, width, height) {
+    let value = guard(|| match workspace.open_new_document(document_id, title, width, height) {
         Ok(()) => r#"{"ok":true}"#.to_string(),
         Err(problem) => error(problem),
-    };
+    });
     answer(&env, value)
 }
 
@@ -123,7 +130,7 @@ pub unsafe extern "system" fn Java_com_inkdesk_engine_WritingEngine_setToolStyle
     ) else {
         return answer(&env, error("null workspace, document_id or json"));
     };
-    let value = set_tool_style_json(workspace, &document_id, &json);
+    let value = guard(|| set_tool_style_json(workspace, &document_id, &json));
     answer(&env, value)
 }
 
@@ -144,15 +151,17 @@ pub unsafe extern "system" fn Java_com_inkdesk_engine_WritingEngine_handlePointe
     else {
         return answer(&env, error("null workspace or input_json"));
     };
-    let value = serde_json::from_str::<InputEvent>(&input_json)
-        .map_err(|problem| problem.to_string())
-        .and_then(|event| {
-            workspace
-                .handle_pointer_event(event)
-                .map_err(|problem| problem.to_string())
-        })
-        .and_then(|packet| serde_json::to_string(&packet).map_err(|problem| problem.to_string()))
-        .unwrap_or_else(error);
+    let value = guard(|| {
+        serde_json::from_str::<InputEvent>(&input_json)
+            .map_err(|problem| problem.to_string())
+            .and_then(|event| {
+                workspace
+                    .handle_pointer_event(event)
+                    .map_err(|problem| problem.to_string())
+            })
+            .and_then(|packet| serde_json::to_string(&packet).map_err(|problem| problem.to_string()))
+            .unwrap_or_else(error)
+    });
     answer(&env, value)
 }
 
@@ -173,15 +182,17 @@ pub unsafe extern "system" fn Java_com_inkdesk_engine_WritingEngine_renderPagesJ
     else {
         return answer(&env, error("null workspace or requests_json"));
     };
-    let value = serde_json::from_str::<Vec<PageViewRequest>>(&requests_json)
-        .map_err(|problem| problem.to_string())
-        .and_then(|requests| {
-            workspace
-                .render_pages(&requests)
-                .map_err(|problem| problem.to_string())
-        })
-        .and_then(|results| serde_json::to_string(&results).map_err(|problem| problem.to_string()))
-        .unwrap_or_else(error);
+    let value = guard(|| {
+        serde_json::from_str::<Vec<PageViewRequest>>(&requests_json)
+            .map_err(|problem| problem.to_string())
+            .and_then(|requests| {
+                workspace
+                    .render_pages(&requests)
+                    .map_err(|problem| problem.to_string())
+            })
+            .and_then(|results| serde_json::to_string(&results).map_err(|problem| problem.to_string()))
+            .unwrap_or_else(error)
+    });
     answer(&env, value)
 }
 
@@ -206,7 +217,7 @@ pub unsafe extern "system" fn Java_com_inkdesk_engine_WritingEngine_renderPageRg
     page_id: JString,
     scale: jfloat,
 ) -> jbyteArray {
-    use crate::render::reference::render_page;
+    use crate::render::reference::{output_fits, render_page};
 
     let null = std::ptr::null_mut();
     let (Some(workspace), Some(document_id), Some(page_id)) = (
@@ -230,7 +241,14 @@ pub unsafe extern "system" fn Java_com_inkdesk_engine_WritingEngine_renderPageRg
     let Ok(packet) = workspace.render_page(&document_id, &page_id) else {
         return null;
     };
-    let pixmap = render_page(&packet.render_items, page_width, page_height, scale);
+    if !output_fits(page_width, page_height, scale) {
+        return null;
+    }
+    let Ok(pixmap) = std::panic::catch_unwind(|| {
+        render_page(&packet.render_items, page_width, page_height, scale)
+    }) else {
+        return null;
+    };
     // `Pixmap` stores premultiplied RGBA; the surface promises unpremultiplied,
     // which is what a caller blending into its own bitmap expects.
     let bytes: Vec<i8> = pixmap

@@ -32,8 +32,8 @@ use crate::tool::tool_type::ToolType;
 
 use super::js_number::{js_hypot, js_number_to_string, round2};
 use super::ink_samples::{
-    chaikin_smooth, collect_stroke_samples, path_length, ribbon_spacing, smooth_values,
-    smooth_width_series, Sample,
+    chaikin_smooth, collect_stroke_samples, path_length, reach_end, ribbon_spacing,
+    smooth_values, smooth_width_series, Sample,
 };
 
 /// Nib direction for the fountain pen, `-PI / 4.8` (render-ribbon.js
@@ -324,10 +324,12 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> 
         return None;
     }
     let base = 0.2_f64.max(if width == 0.0 { 1.0 } else { width });
-    let samples = collect_stroke_samples(points, ribbon_spacing(base, path_length(points)));
+    let spacing = ribbon_spacing(base, path_length(points));
+    let mut samples = collect_stroke_samples(points, spacing);
     if samples.len() < 2 {
         return None;
     }
+    reach_end(&mut samples, points[points.len() - 1], spacing);
     let samples = chaikin_smooth(samples, 2);
     let count = samples.len();
 

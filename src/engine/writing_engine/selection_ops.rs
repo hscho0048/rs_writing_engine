@@ -22,6 +22,7 @@ impl WritingEngine {
         self.update_selected_strokes(
             page_id,
             timestamp,
+            Some("move"),
             |stroke| translate_stroke(stroke, dx, dy),
             |image| {
                 image.x = clamp_coordinate(image.x + dx);
@@ -57,6 +58,7 @@ impl WritingEngine {
         self.update_selected_strokes(
             page_id,
             timestamp,
+            Some("scale"),
             |stroke| scale_stroke(stroke, origin, scale_x, scale_y),
             |image| {
                 image.x = clamp_coordinate(origin.x + (image.x - origin.x) * scale_x);
@@ -81,6 +83,7 @@ impl WritingEngine {
         self.update_selected_strokes(
             page_id,
             timestamp,
+            None,
             |stroke| stroke.style.color = color.clone(),
             |_| {},
         )

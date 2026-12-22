@@ -73,18 +73,16 @@ fn haptic_manager_does_not_restart_on_pointer_update() {
 }
 
 #[test]
-fn haptic_manager_restarts_when_tool_changes_mid_stroke() {
+fn haptic_manager_keeps_the_pen_down_tool_mid_stroke() {
     let (backend, log) = ink_backend();
     let mut manager = HapticManager::new(backend);
     manager.apply_cue(begin(HapticTool::Pen));
-    // Barrel-button eraser flips the effective tool mid-stroke.
+    // The barrel button flips the live tool mid-stroke; the ink keeps the
+    // tool it started with, and so does the feel.
     manager.apply_cue(update(HapticTool::Eraser, None, 1));
-    assert_eq!(
-        log.lock().unwrap().starts,
-        vec![(7, HapticTool::Pen), (7, HapticTool::Eraser)]
-    );
-    // EraserContinuous is the booked (actual) waveform after transition.
-    assert_eq!(manager.last_event(), Some("tool_transition"));
+    assert_eq!(log.lock().unwrap().starts, vec![(7, HapticTool::Pen)]);
+    assert!(log.lock().unwrap().stops.is_empty());
+    assert_eq!(manager.active_count(), 1);
 }
 
 #[test]

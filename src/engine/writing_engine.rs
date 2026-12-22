@@ -63,6 +63,9 @@ pub struct WritingEngine {
     current_page_id: String,
     current_tool: ToolType,
     current_style: StrokeStyle,
+    /// The last style pushed for each tool, so a temporary switch back to the
+    /// previous tool (stylus button) writes with the user's look.
+    tool_styles: std::collections::HashMap<ToolType, StrokeStyle>,
     /// Tool+style latched for the stroke in flight; `None` between strokes.
     /// See [`ActiveStroke`].
     active_stroke: Option<ActiveStroke>,

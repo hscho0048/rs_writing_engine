@@ -44,7 +44,8 @@ impl WritingEngine {
 
     /// Set (or clear) the typed text content of a text-anchor stroke and return a
     /// render packet that updates just that item. Empty/whitespace text clears it.
-    /// The stroke stays undoable as a whole via its original AddStroke command.
+    /// The edit is undoable: the first text of a just-placed anchor joins its
+    /// AddStroke entry, any later change records an UpdateStroke.
     /// Set a text anchor's content and, when given, its look: `font_size` is
     /// the stroke's style width, `color` its style colour, `bold` its
     /// `text_bold` flag. `None` leaves that attribute as it is.
@@ -58,7 +59,7 @@ impl WritingEngine {
         bold: Option<bool>,
     ) -> RenderPacket {
         let cleaned = text.filter(|value| !value.trim().is_empty());
-        let updated = {
+        let (before, updated) = {
             let Some(page) = self.current_document.get_page_mut(page_id) else {
                 return self.empty_current_page_packet();
             };
@@ -69,6 +70,7 @@ impl WritingEngine {
             else {
                 return self.empty_current_page_packet();
             };
+            let before = stroke.clone();
             stroke.text = cleaned;
             if let Some(font_size) = font_size.filter(|size| size.is_finite()) {
                 stroke.style.width = font_size.clamp(8.0, 200.0);
@@ -79,9 +81,22 @@ impl WritingEngine {
             if let Some(bold) = bold {
                 stroke.text_bold = bold;
             }
-            stroke.tessellation = Default::default();
-            stroke.clone()
+            stroke.refresh_metrics();
+            let updated = stroke.clone();
+            page.invalidate_spatial_index();
+            (before, updated)
         };
+        let changed = before.text != updated.text
+            || before.style != updated.style
+            || before.text_bold != updated.text_bold;
+        // An unchanged commit records nothing, so it cannot wipe the redo stack.
+        if changed && !self.undo_redo_manager.amend_added_text(&updated) {
+            self.undo_redo_manager.record(Command::UpdateStroke {
+                page_id: page_id.to_string(),
+                before,
+                after: updated.clone(),
+            });
+        }
         RenderPacket::from_stroke(&updated, false, self.bump_revision())
     }
 
@@ -182,6 +197,7 @@ impl WritingEngine {
                         0,
                     );
                     stroke.text = Some(conversion.text);
+                    stroke.refresh_metrics();
                     stroke
                 })
                 .collect();

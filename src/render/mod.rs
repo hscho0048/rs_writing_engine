@@ -1,3 +1,4 @@
+pub(crate) mod color;
 pub mod dirty_region;
 pub mod ink_path;
 mod ink_samples;

@@ -4,7 +4,7 @@ use crate::stroke::stroke::Stroke;
 use crate::stroke::stroke_metrics::polyline_length;
 use crate::stroke::stroke_point::StrokePoint;
 
-use super::hit_test::point_hits_eraser;
+use super::hit_test::{point_hits_eraser, stroke_intersects_circle};
 
 pub fn split_stroke_at_eraser_contacts(
     stroke: &Stroke,
@@ -16,6 +16,16 @@ pub fn split_stroke_at_eraser_contacts(
     }
     if centers.is_empty() {
         return None;
+    }
+
+    if stroke.text_extent().is_some() {
+        // Text is erased whole. `radius` arrives padded by half the style
+        // width, which for text is the font size.
+        let radius = radius - stroke.style.width * 0.5;
+        return centers
+            .iter()
+            .any(|center| stroke_intersects_circle(stroke, *center, radius))
+            .then(Vec::new);
     }
 
     if stroke.points.len() == 1 {
@@ -157,9 +167,10 @@ fn interpolate_point(start: &StrokePoint, end: &StrokePoint, t: f32) -> StrokePo
         x: lerp(start.x, end.x),
         y: lerp(start.y, end.y),
         pressure: lerp(start.pressure, end.pressure),
-        timestamp: (start.timestamp as f32 + (end.timestamp as f32 - start.timestamp as f32) * t)
-            .max(0.0)
-            .round() as u64,
+        // Only the difference goes through a float: epoch milliseconds do not
+        // fit in an f32, which would round them to 131 s steps.
+        timestamp: start.timestamp
+            + (end.timestamp.saturating_sub(start.timestamp) as f64 * f64::from(t)).round() as u64,
         speed: lerp(start.speed, end.speed),
         tilt_x: lerp(start.tilt_x, end.tilt_x),
         tilt_y: lerp(start.tilt_y, end.tilt_y),

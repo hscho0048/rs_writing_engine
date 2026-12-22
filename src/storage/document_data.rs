@@ -72,7 +72,7 @@ impl DocumentData {
             pages: vec![PageData::new("page_001", width, height)],
             created_at: 0,
             updated_at: 0,
-            storage_version: "1.0.0".to_string(),
+            storage_version: STORAGE_VERSION.to_string(),
             source_pdf_id: None,
             folder_id: None,
             is_favorite: false,
@@ -147,11 +147,28 @@ fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
-/// The current PDF text reader. 2 = pdf.js in the frontend, laid out by
-/// position (plan §11.11); 1 = lopdf in Rust, which lost most word gaps;
+/// Version of the saved note format. Raise it whenever a persisted field is
+/// added: a build that does not know a field drops it on its next save, so it
+/// must refuse the note instead (`is_newer_storage_version`). A loaded note
+/// keeps the string from its file, so the save path writes this one.
+pub const STORAGE_VERSION: &str = "1.0.0";
+
+/// Whether a note saved as `version` comes from a newer build than this one.
+/// Parts that are missing or not numbers count as 0.
+pub fn is_newer_storage_version(version: &str) -> bool {
+    fn parts(version: &str) -> [u32; 3] {
+        let mut numbers = version.split('.').map(|part| part.parse().unwrap_or(0));
+        std::array::from_fn(|_| numbers.next().unwrap_or(0))
+    }
+    parts(version) > parts(STORAGE_VERSION)
+}
+
+/// The current PDF text reader. 3 = pdf.js with its CMaps and decoders loaded;
+/// 2 = pdf.js without them, which left some Korean and scanned pages empty, laid
+/// out by position (plan §11.11); 1 = lopdf in Rust, which lost most word gaps;
 /// 0 = the byte scanner, which left Korean pages empty or garbled. Text stored
 /// by an older reader is read again once (`DocumentData::store_pdf_text`).
-pub const PDF_TEXT_READER: u32 = 2;
+pub const PDF_TEXT_READER: u32 = 3;
 
 /// Block id of the per-page search entry derived from a page's PDF text.
 /// Derived on load, never persisted (`WritingEngine::from_document`).
@@ -214,7 +231,7 @@ impl DocumentData {
     }
 }
 
-fn pdf_text_result(page: &PageData, text: &str) -> OcrResult {
+pub(crate) fn pdf_text_result(page: &PageData, text: &str) -> OcrResult {
     OcrResult {
         page_id: page.page_id.clone(),
         block_id: PDF_TEXT_BLOCK_ID.to_string(),

@@ -78,6 +78,8 @@ impl WritingEngine {
         let mut dirty_rects = Vec::new();
         let mut page_replacements = Vec::new();
         let mut commands = Vec::new();
+        // Same running shift `replace_strokes_at` applies.
+        let mut shift = 0isize;
 
         for index in hit_indices {
             let original = &page.strokes[index];
@@ -90,10 +92,13 @@ impl WritingEngine {
             deleted_ids.push(original.stroke_id.clone());
             dirty_rects.push(original.bounding_box);
             page_replacements.push((index, replacements.clone()));
+            let landing_index = Some((index as isize + shift) as usize);
+            shift += replacements.len() as isize - 1;
             commands.push(Command::ReplaceStroke {
                 page_id: event.page_id.clone(),
                 original: original.clone(),
                 replacements,
+                landing_index,
             });
         }
 
@@ -106,7 +111,7 @@ impl WritingEngine {
         };
         let piece_indices = page_mut.replace_strokes_at(page_replacements);
 
-        self.undo_redo_manager.record_all(commands);
+        self.undo_redo_manager.record_gesture(commands);
         let revision = self.bump_revision();
 
         // Rendered from the page's own pieces, in the order they were split
@@ -128,11 +133,12 @@ impl WritingEngine {
         event: InputEvent,
         hit_indices: Vec<usize>,
     ) -> RenderPacket {
-        let Some((deleted_ids, dirty_rects)) =
-            self.delete_strokes_and_record(&event.page_id, hit_indices)
+        let Some((deleted_ids, dirty_rects, command)) =
+            self.delete_strokes(&event.page_id, hit_indices)
         else {
             return self.empty_event_packet(&event);
         };
+        self.undo_redo_manager.record_gesture(vec![command]);
 
         RenderPacket::deletion(
             event.page_id,
@@ -143,17 +149,16 @@ impl WritingEngine {
     }
 
     /// Remove the strokes at `hit_indices` (ascending, straight from a hit
-    /// query on this page) from `page_id` and record one `Command::DeleteStroke`
-    /// undo entry covering all of them; the indices are what undo restores
-    /// z-order from. The strokes are moved into the command, never cloned.
-    /// Shared by the stroke eraser and scribble-to-erase (`erase_by_scribble`),
-    /// which both delete a batch of strokes as a single undo step. `None` if the
-    /// page doesn't exist.
-    fn delete_strokes_and_record(
+    /// query on this page) from `page_id` and return one `Command::DeleteStroke`
+    /// covering all of them for the caller to record; the indices are what undo
+    /// restores z-order from. The strokes are moved into the command, never
+    /// cloned. Shared by the stroke eraser and scribble-to-erase
+    /// (`erase_by_scribble`). `None` if the page doesn't exist.
+    fn delete_strokes(
         &mut self,
         page_id: &str,
         hit_indices: Vec<usize>,
-    ) -> Option<(Vec<String>, Vec<Rect>)> {
+    ) -> Option<(Vec<String>, Vec<Rect>, Command)> {
         let page_mut = self.current_document.get_page_mut(page_id)?;
         let strokes = page_mut.remove_strokes_at(&hit_indices);
         let deleted_ids: Vec<String> = strokes
@@ -167,9 +172,8 @@ impl WritingEngine {
             strokes,
             indices: hit_indices,
         };
-        self.undo_redo_manager.record(command);
 
-        Some((deleted_ids, dirty_rects))
+        Some((deleted_ids, dirty_rects, command))
     }
 
     /// PointerUp recognized the finished stroke as a scribble covering
@@ -186,8 +190,8 @@ impl WritingEngine {
         let (_, scribble_id, scribble_bounds) = builder.discarded_preview();
         let page_id = event.page_id.clone();
 
-        let Some((deleted_ids, mut dirty_rects)) =
-            self.delete_strokes_and_record(&page_id, targets)
+        let Some((deleted_ids, mut dirty_rects, command)) =
+            self.delete_strokes(&page_id, targets)
         else {
             return RenderPacket::discard(
                 page_id,
@@ -196,6 +200,7 @@ impl WritingEngine {
                 self.bump_revision(),
             );
         };
+        self.undo_redo_manager.record(command);
         dirty_rects.push(scribble_bounds);
 
         let mut packet = RenderPacket::deletion(page_id, deleted_ids, dirty_rects, self.bump_revision());

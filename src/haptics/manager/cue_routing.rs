@@ -78,52 +78,34 @@ impl<B: HapticsBackend> HapticManager<B> {
             } => self.handle_stroke_begin(pointer, tool, pressure, timestamp),
             HapticCue::StrokeUpdate {
                 pointer: Some(pointer),
-                tool,
                 pressure,
                 timestamp,
+                ..
             } => {
-                // No per-sample haptic calls: react only to a tool change
-                // (e.g. barrel-button eraser) or a throttled bucket change.
+                // No per-sample haptic calls: react only to a throttled bucket
+                // change. The stroke's tool is latched at pen-down, like the
+                // engine's ink, so the cue's tool (the live barrel button) is
+                // not followed.
                 let Some(active) = self.active_feedback.get(&pointer).copied() else {
                     self.last_backend_attempted = false;
                     self.last_backend_result = Some("not_active");
                     return;
                 };
-                match tool {
-                    Some(tool) if tool != active.tool => {
-                        self.last_event = Some("tool_transition");
-                        // begin_feedback replaces the running waveform (the
-                        // device plays one feedback at a time); no extra
-                        // transition pulse — it would cut the new continuous
-                        // feedback on SimpleHaptics hardware.
-                        self.begin_feedback(pointer, tool, pressure, timestamp, true);
-                    }
-                    Some(tool) => {
-                        let (Some(current), Some(pressure)) = (active.intensity_bucket, pressure)
-                        else {
-                            self.last_backend_attempted = false;
-                            self.last_backend_result = Some("already_active");
-                            return; // plain continuous: nothing to do per move
-                        };
-                        let next = intensity_bucket(pressure, Some(current));
-                        if next != current
-                            && timestamp.saturating_sub(active.last_intensity_update_ms)
-                                >= INTENSITY_THROTTLE_MS
-                        {
-                            self.last_event = Some("intensity_bucket_change");
-                            self.begin_feedback(pointer, tool, Some(pressure), timestamp, false);
-                        } else {
-                            self.last_backend_attempted = false;
-                            self.last_backend_result = Some("throttled_or_same_bucket");
-                        }
-                    }
-                    None => {
-                        self.last_event = Some("stroke_update");
-                        self.last_stop_reason = Some("haptic tool lost mid-stroke");
-                        self.last_backend_attempted = false;
-                        self.last_backend_result = Some("no_haptic_tool");
-                        self.stop_feedback(pointer);
-                    }
+                let (Some(current), Some(pressure)) = (active.intensity_bucket, pressure) else {
+                    self.last_backend_attempted = false;
+                    self.last_backend_result = Some("already_active");
+                    return; // plain continuous: nothing to do per move
+                };
+                let next = intensity_bucket(pressure, Some(current));
+                if next != current
+                    && timestamp.saturating_sub(active.last_intensity_update_ms)
+                        >= INTENSITY_THROTTLE_MS
+                {
+                    self.last_event = Some("intensity_bucket_change");
+                    self.begin_feedback(pointer, active.tool, Some(pressure), timestamp, false);
+                } else {
+                    self.last_backend_attempted = false;
+                    self.last_backend_result = Some("throttled_or_same_bucket");
                 }
             }
             HapticCue::StrokeUpdate { pointer: None, .. } => {

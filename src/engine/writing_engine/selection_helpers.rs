@@ -13,6 +13,7 @@ impl WritingEngine {
         &mut self,
         page_id: &str,
         timestamp: u64,
+        transform: Option<&'static str>,
         mut update: F,
         mut update_image: G,
     ) -> RenderPacket
@@ -91,7 +92,10 @@ impl WritingEngine {
             return self.selection_packet_for_page(page_id);
         }
 
-        self.undo_redo_manager.record_all(commands);
+        match transform {
+            Some(kind) => self.undo_redo_manager.record_transform(commands, timestamp, kind),
+            None => self.undo_redo_manager.record_all(commands),
+        }
 
         let revision = self.bump_revision();
         let page = self

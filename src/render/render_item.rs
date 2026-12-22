@@ -282,7 +282,7 @@ impl RenderItem {
             },
             points_start,
             render_points,
-            bounding_box: stroke.bounding_box,
+            bounding_box: stroke.hit_bounds(),
             is_preview,
             layer: RenderLayerKind::from_tool(&stroke.tool_type, is_preview),
             audio_time_ms: stroke.audio_time_ms,

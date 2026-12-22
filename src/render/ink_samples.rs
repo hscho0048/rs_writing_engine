@@ -89,10 +89,34 @@ pub(super) fn path_length(points: &[InkPoint]) -> f64 {
     length
 }
 
-/// Commit-grade sampling step: fine detail on short strokes, bounded sample
-/// count on long ones.
+/// Commit-grade sampling step (render-ribbon.js `ribbonSpacing`): fine detail
+/// on short strokes. `length / 110` coarsens longer ones, but never past about
+/// a pen width or loops get cut off; `length / 4000` is the hard sample bound.
 pub(super) fn ribbon_spacing(base: f64, length: f64) -> f64 {
-    (base * 0.3).max(length / 110.0)
+    (base * 0.3)
+        .max((length / 110.0).min(base.max(2.5)))
+        .max(length / 4000.0)
+}
+
+/// The walk in `collect_stroke_samples` stops up to one step short of the pen-up
+/// point (render-ribbon.js `withEndSample`): move the last sample onto it, or
+/// add it when the gap is half a step or more.
+pub(super) fn reach_end(samples: &mut Vec<Sample>, end: InkPoint, spacing: f64) {
+    let Some(&last) = samples.last() else { return };
+    let (dx, dy) = (end.x - last.x, end.y - last.y);
+    let gap = js_hypot(dx, dy);
+    if gap <= 0.001 {
+        return;
+    }
+    if gap < spacing * 0.5 {
+        samples.pop();
+    }
+    samples.push(Sample {
+        x: end.x,
+        y: end.y,
+        width: end.width,
+        angle: Some(dy.atan2(dx)),
+    });
 }
 
 // --- smoothing --------------------------------------------------------------

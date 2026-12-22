@@ -21,7 +21,7 @@ pub fn select_by_lasso(page: &PageData, lasso: &LassoPath) -> SelectionState {
         .strokes_in_region(&lasso_bounds)
         .into_iter()
         .filter(|stroke| {
-            stroke.bounding_box.intersects(&lasso_bounds) && stroke_hits_lasso(stroke, lasso)
+            stroke.hit_bounds().intersects(&lasso_bounds) && stroke_hits_lasso(stroke, lasso)
         })
         .map(|stroke| stroke.stroke_id.clone())
         .collect();
@@ -35,8 +35,19 @@ fn stroke_hits_lasso(stroke: &Stroke, lasso: &LassoPath) -> bool {
         return false;
     }
 
-    if lasso.contains_point(stroke.bounding_box.center()) {
-        return true;
+    if let Some(text) = stroke.text_extent() {
+        let corners = [
+            Point::new(text.x, text.y),
+            Point::new(text.right(), text.y),
+            Point::new(text.right(), text.bottom()),
+            Point::new(text.x, text.bottom()),
+        ];
+        return corners.iter().any(|corner| lasso.contains_point(*corner))
+            || lasso.points.iter().any(|point| text.contains_point(*point))
+            || closed_lasso_segments(&corners).any(|(a, b)| {
+                closed_lasso_segments(&lasso.points)
+                    .any(|(c, d)| segments_intersect(a, b, c, d))
+            });
     }
 
     if stroke

@@ -1,6 +1,9 @@
+use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::render::color::parse as parse_color;
 use crate::render::render_item::RenderItem;
+use crate::stroke::stroke_style::BlendMode;
 use crate::search::handwriting_index::HandwritingIndexEntry;
 use crate::storage::document_data::DocumentData;
 use crate::storage::page_data::PageData;
@@ -8,7 +11,8 @@ use crate::stroke::stroke::Stroke;
 use crate::tool::tool_type::ToolType;
 
 use super::annotations::{
-    add_annotation_objects, annotation_refs, append_annotation_overlay, append_invisible_text,
+    add_annotation_objects, add_ocr_font, annotation_refs, append_annotation_overlay,
+    append_invisible_text,
 };
 use super::page_template::append_template;
 use super::pdf_builder::PdfBuilder;
@@ -76,6 +80,14 @@ pub fn export_document_to_pdf(
         pdf_text_string("writing_engine")
     ));
 
+    let ocr_font_id = add_ocr_font(&mut builder);
+    // The screen takes paper colour and ruling options from the first page for
+    // every page (library_listing.rs), so the export does too.
+    let paper = document
+        .pages
+        .first()
+        .and_then(|page| page.template_options.as_ref());
+
     let mut page_ids = Vec::with_capacity(pages.len());
     for page in pages {
         if page.width <= 0.0 || page.height <= 0.0 {
@@ -91,7 +103,8 @@ pub fn export_document_to_pdf(
             .iter()
             .filter(|entry| entry.page_id == page.page_id)
             .collect();
-        let content = build_page_content(page, options, &page_ocr_entries);
+        let mut states = BTreeSet::new();
+        let content = build_page_content(page, options, &page_ocr_entries, paper, &mut states);
         let content_id = builder.add_stream(content.as_bytes());
         let annotation_ids = if options.include_annotations {
             add_annotation_objects(&mut builder, page)
@@ -105,7 +118,7 @@ pub fn export_document_to_pdf(
                 "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {} {}] /Resources {} /Contents {content_id} 0 R{} >>\n",
                 pdf_number(page.width),
                 pdf_number(page.height),
-                page_resources(),
+                page_resources(ocr_font_id, &states),
                 annotation_refs(&annotation_ids)
             ),
         );
@@ -139,13 +152,15 @@ fn build_page_content(
     page: &PageData,
     options: &PdfExportOptions,
     ocr_entries: &[&HandwritingIndexEntry],
+    paper: Option<&serde_json::Value>,
+    states: &mut BTreeSet<InkState>,
 ) -> String {
     let mut content = String::new();
 
     if options.include_background {
-        append_background(&mut content, page);
+        append_background(&mut content, page, paper);
         if let Some(template) = &options.template {
-            append_template(&mut content, page, template);
+            append_template(&mut content, page, template, paper);
         }
     }
     // The host splits the page content here to slot page images between the
@@ -153,8 +168,13 @@ fn build_page_content(
     // to every PDF reader.
     content.push_str(INK_MARKER);
 
-    for stroke in &page.strokes {
-        append_stroke(&mut content, page, stroke, options);
+    // Highlighter under the ink, as the screen draws it (editor-page-surface.jsx).
+    let (highlights, ink): (Vec<_>, Vec<_>) = page
+        .strokes
+        .iter()
+        .partition(|stroke| matches!(stroke.tool_type, ToolType::Highlighter));
+    for stroke in highlights.into_iter().chain(ink) {
+        append_stroke(&mut content, page, stroke, options, states);
     }
 
     if options.include_annotations {
@@ -176,11 +196,24 @@ fn build_page_content(
     content
 }
 
-fn append_background(content: &mut String, page: &PageData) {
-    let Some(background) = &page.background else {
-        return;
-    };
-    let Some((red, green, blue)) = parse_rgb(background) else {
+/// The paper colour of a page: a colour stored on the page itself, else the
+/// note's `backgroundColor` option. A source-PDF page brings its own paper.
+pub(super) fn paper_colour(
+    page: &PageData,
+    paper: Option<&serde_json::Value>,
+) -> Option<(f32, f32, f32)> {
+    let background = page.background.as_deref().unwrap_or("");
+    if background.starts_with("pdf://") {
+        return None;
+    }
+    let option = || parse_color(paper?.get("backgroundColor")?.as_str()?);
+    parse_color(background)
+        .or_else(option)
+        .map(|(red, green, blue, _)| (red, green, blue))
+}
+
+fn append_background(content: &mut String, page: &PageData, paper: Option<&serde_json::Value>) {
+    let Some((red, green, blue)) = paper_colour(page, paper) else {
         return;
     };
     content.push_str(&format!(
@@ -198,6 +231,7 @@ fn append_stroke(
     page: &PageData,
     stroke: &Stroke,
     options: &PdfExportOptions,
+    states: &mut BTreeSet<InkState>,
 ) {
     if stroke.points.is_empty() {
         return;
@@ -218,14 +252,19 @@ fn append_stroke(
         return;
     }
 
-    let (red, green, blue) = parse_rgb(&stroke.style.color).unwrap_or((0.0, 0.0, 0.0));
-    let graphics_state = if is_highlighter {
-        "/GSHighlight"
-    } else if stroke.effective_opacity() < 0.99 {
-        "/GSTranslucent"
+    let (red, green, blue, colour_alpha) =
+        parse_color(&stroke.style.color).unwrap_or((0.0, 0.0, 0.0, 1.0));
+    let grain = if matches!(stroke.tool_type, ToolType::Pencil) {
+        PENCIL_GRAIN_COVERAGE
     } else {
-        "/GSNormal"
+        1.0
     };
+    // As on screen: colour alpha and stroke opacity multiply.
+    let alpha = (colour_alpha * stroke.effective_opacity() * grain).clamp(0.0, 1.0);
+    let multiply = is_highlighter || matches!(stroke.style.blend_mode, BlendMode::Multiply);
+    let state = ((alpha * 100.0).round() as u32, multiply);
+    states.insert(state);
+    let graphics_state = format!("/{}", state_name(state));
 
     // The same geometry the app draws: a filled pressure-width ribbon (plus its
     // round joins) or a smooth centreline, from the engine's ink builders.
@@ -282,26 +321,45 @@ fn append_stroke(
     content.push_str("S\nQ\n");
 }
 
-fn page_resources() -> &'static str {
-    "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /ExtGState << /GSNormal << /Type /ExtGState /CA 1 /ca 1 >> /GSTranslucent << /Type /ExtGState /CA 0.7 /ca 0.7 >> /GSHighlight << /Type /ExtGState /CA 0.45 /ca 0.45 /BM /Multiply >> >> >>"
+/// Pencil ink on screen is masked by the grain tile; without the grain a solid
+/// export at the stroke's own opacity would print far darker.
+const PENCIL_GRAIN_COVERAGE: f32 = 0.5;
+
+/// (opacity in percent, multiply blend) of one `ExtGState`.
+type InkState = (u32, bool);
+
+/// The three states annotations use; every page defines them.
+const FIXED_STATES: [InkState; 3] = [(100, false), (70, false), (45, true)];
+
+fn state_name((percent, multiply): InkState) -> String {
+    match (percent, multiply) {
+        (100, false) => "GSNormal".to_string(),
+        (70, false) => "GSTranslucent".to_string(),
+        (45, true) => "GSHighlight".to_string(),
+        (_, false) => format!("GSa{percent}"),
+        (_, true) => format!("GSm{percent}"),
+    }
+}
+
+fn page_resources(ocr_font_id: usize, used: &BTreeSet<InkState>) -> String {
+    let mut states = BTreeSet::from(FIXED_STATES);
+    states.extend(used);
+    let states: String = states
+        .into_iter()
+        .map(|state| {
+            let alpha = pdf_number(state.0 as f32 / 100.0);
+            let blend = if state.1 { " /BM /Multiply" } else { "" };
+            format!(
+                " /{} << /Type /ExtGState /CA {alpha} /ca {alpha}{blend} >>",
+                state_name(state)
+            )
+        })
+        .collect();
+    format!("<< /Font << /F1 {ocr_font_id} 0 R >> /ExtGState <<{states} >> >>")
 }
 
 pub(super) fn page_point_to_pdf(x: f32, y: f32, page_height: f32) -> (f32, f32) {
     (x, page_height - y)
-}
-
-pub(super) fn parse_rgb(color: &str) -> Option<(f32, f32, f32)> {
-    let hex = color.strip_prefix('#')?;
-    // `len()` is a byte count; require ASCII so the byte slices below always land
-    // on char boundaries. A multibyte char (e.g. 'é') would pass the length check
-    // and then panic on `&hex[0..2]`. `color` comes from untrusted document JSON.
-    if hex.len() != 6 || !hex.is_ascii() {
-        return None;
-    }
-    let red = u8::from_str_radix(&hex[0..2], 16).ok()? as f32 / 255.0;
-    let green = u8::from_str_radix(&hex[2..4], 16).ok()? as f32 / 255.0;
-    let blue = u8::from_str_radix(&hex[4..6], 16).ok()? as f32 / 255.0;
-    Some((red, green, blue))
 }
 
 pub(super) fn pdf_number(value: f32) -> String {
@@ -342,32 +400,31 @@ mod tests {
         let page = &document.pages[0];
 
         let mut grid = String::new();
-        append_template(&mut grid, page, "grid");
+        append_template(&mut grid, page, "grid", None);
         assert!(
             grid.contains(" m ") && grid.contains(" l S") && grid.contains("RG"),
             "grid draws stroked lines: {grid}"
         );
 
         let mut lined = String::new();
-        append_template(&mut lined, page, "lined");
+        append_template(&mut lined, page, "lined", None);
         assert!(lined.contains(" l S"), "lined draws rules");
 
         // A PDF-backed doc (`pdf`) or a blank note draws no template.
         let mut blank = String::new();
-        append_template(&mut blank, page, "pdf");
+        append_template(&mut blank, page, "pdf", None);
         assert!(blank.is_empty(), "unknown template draws nothing");
 
         // Cornell and dot used to fall through to blank (exported as empty paper).
         for id in ["cornell", "dot"] {
             let mut drawn = String::new();
-            append_template(&mut drawn, page, id);
+            append_template(&mut drawn, page, id, None);
             assert!(drawn.contains(" l S") && drawn != blank, "{id} draws its ruling");
         }
 
-        let mut guided = page.clone();
-        guided.template_options = Some(serde_json::json!({ "centerLine": true }));
+        let guided = serde_json::json!({ "centerLine": true });
         let mut center = String::new();
-        append_template(&mut center, &guided, "blank");
+        append_template(&mut center, page, "blank", Some(&guided));
         assert!(center.contains("360 0 m 360 960 l S"), "centre guide: {center}");
     }
 
@@ -403,7 +460,13 @@ mod tests {
             0,
         );
         let mut pen_content = String::new();
-        append_stroke(&mut pen_content, page, &pen, &PdfExportOptions::default());
+        append_stroke(
+            &mut pen_content,
+            page,
+            &pen,
+            &PdfExportOptions::default(),
+            &mut BTreeSet::new(),
+        );
         // A pressure stroke is a FILLED ribbon with curved join discs, not a
         // constant-width line.
         assert!(
@@ -433,6 +496,7 @@ mod tests {
             page,
             &highlighter,
             &PdfExportOptions::default(),
+            &mut BTreeSet::new(),
         );
         // Constant width stays a stroked centreline, now smoothed with curves.
         assert!(
