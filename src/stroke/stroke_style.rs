@@ -31,6 +31,11 @@ pub struct StrokeStyle {
     /// strokes (and every default tool) render exactly as before.
     #[serde(default)]
     pub tilt_dynamics: bool,
+    /// The fountain pen's flat nib is held along the lean of the pen instead of at
+    /// its one fixed angle. Set by `StrokeBuilder` on new ink; ink saved without it
+    /// keeps the look it was written with.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nib_follows_tilt: bool,
 }
 
 fn default_pressure_sensitivity() -> f32 {
@@ -56,6 +61,7 @@ impl StrokeStyle {
             smoothing_level: 0.08,
             pressure_sensitivity: 1.0,
             tilt_dynamics: false,
+            nib_follows_tilt: false,
         }
     }
 
@@ -71,6 +77,7 @@ impl StrokeStyle {
             smoothing_level: 0.12,
             pressure_sensitivity: 1.0,
             tilt_dynamics: false,
+            nib_follows_tilt: false,
         }
     }
 }

@@ -259,7 +259,12 @@ fn draw_fountain_pen(
     let ribbon = match item.path_d.as_deref() {
         Some(d) if item.path_fill => Some(d.to_string()),
         Some(_) => None,
-        None => fountain_ribbon_path_turned(points, ink.width, item.text_rotation),
+        None => fountain_ribbon_path_turned(
+            points,
+            ink.width,
+            item.text_rotation,
+            item.nib_follows_tilt.then_some(&item.render_points[..]),
+        ),
     };
     match ribbon.as_deref().and_then(parse_path) {
         Some(path) => fill_direct(pixmap, &path, ink, alpha, transform),
@@ -412,6 +417,7 @@ mod tests {
             grain_seed: (tool == ToolType::Pencil).then(|| "stroke_1".to_string()),
             text_rotation: 0.0,
             point_widths: false,
+            nib_follows_tilt: false,
             text_bold: false,
             tool_type: tool,
             color: "#1D3F8F".to_string(),

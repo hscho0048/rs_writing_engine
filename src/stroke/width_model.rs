@@ -163,7 +163,8 @@ impl StrokeStyle {
                 ToolType::FountainPen => {
                     factor *= 1.0 + FOUNTAIN_SHADE_WIDEN * shade_amount(flat);
                     max_ratio = FOUNTAIN_SHADE_MAX_RATIO;
-                    if let Some(direction) = direction {
+                    // A nib that turns with the lean draws this itself.
+                    if let Some(direction) = direction.filter(|_| !self.nib_follows_tilt) {
                         let amount = ((flat - NIB_START) / (NIB_FULL - NIB_START)).clamp(0.0, 1.0);
                         let nib = 0.55 + 0.7 * (direction - azimuth).sin().abs();
                         factor *= 1.0 + (nib - 1.0) * amount;

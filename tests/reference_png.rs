@@ -26,7 +26,7 @@
 use std::path::PathBuf;
 
 use writing_engine::geometry::Rect;
-use writing_engine::render::ink_path::build_ink_path;
+use writing_engine::render::ink_path::build_ink_path_for;
 use writing_engine::render::reference::render_page;
 use writing_engine::render::render_item::{RenderItem, RenderPoint};
 use writing_engine::render::render_layer::RenderLayerKind;
@@ -90,7 +90,8 @@ fn item_for(case: &serde_json::Value) -> RenderItem {
     // The engine's own builder, not the fixture's `expected` strings: this test
     // renders what the engine emits. `ink_path_parity.rs` is what proves those
     // two are the same bytes.
-    let path = build_ink_path(&tool, width, &points);
+    let nib_follows_tilt = case["nib_follows_tilt"] == true;
+    let path = build_ink_path_for(&tool, width, &points, false, 0.0, nib_follows_tilt);
     let bounds = point_bounds(&points);
     RenderItem {
         stroke_id: format!("reference_{name}"),
@@ -122,6 +123,7 @@ fn item_for(case: &serde_json::Value) -> RenderItem {
         text_rotation: 0.0,
         text_bold: false,
         point_widths: false,
+        nib_follows_tilt,
     }
 }
 

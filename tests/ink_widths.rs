@@ -166,15 +166,19 @@ fn the_wet_fountain_pen_stroke_has_the_committed_widths() {
 /// two width models cannot drift apart.
 #[test]
 fn the_fountain_pen_widths_the_preview_mirrors() {
-    let pen = style(&ToolType::FountainPen, 5.0, 1.0);
-    let width = |direction: f32| {
+    let mut pen = style(&ToolType::FountainPen, 5.0, 1.0);
+    pen.nib_follows_tilt = true;
+    let width = |tilt_x: f32, tilt_y: f32| {
         let mut point = StrokePoint::new(0.0, 0.0, 0);
         point.pressure = 0.5;
-        (point.tilt_x, point.tilt_y) = (29.0, 1.0);
-        pen.effective_width_for_point(&ToolType::FountainPen, &point, Some(direction))
+        (point.tilt_x, point.tilt_y) = (tilt_x, tilt_y);
+        // Whichever way it runs: the nib itself is what turns.
+        let across = pen.effective_width_for_point(&ToolType::FountainPen, &point, Some(1.0));
+        assert_eq!(across, pen.effective_width_for_point(&ToolType::FountainPen, &point, None));
+        across
     };
-    let (across, down) = (width(0.0), width(std::f32::consts::FRAC_PI_2));
-    assert!((across - 3.241).abs() < 0.01 && (down - 7.080).abs() < 0.01, "{across} {down}");
+    let (writing, laid_down) = (width(29.0, 1.0), width(40.0, 40.0));
+    assert!((writing - 5.666).abs() < 0.01 && (laid_down - 11.741).abs() < 0.01, "{writing} {laid_down}");
 }
 
 #[test]
@@ -233,4 +237,89 @@ fn an_eraser_drawn_across_a_shading_pencil_leaves_a_gap() {
     // Each piece ends in a round cap as wide as the ink.
     let gap = pieces[1].points[0].x - pieces[0].points.last().unwrap().x - 2.0 * half;
     assert!((gap - 2.0 * radius).abs() < 0.5, "{gap}");
+}
+
+/// How thick a straight fountain pen stroke is drawn, by its heading and the
+/// pen's lean, both in degrees.
+fn fountain_thickness(heading: f32, lean: (f32, f32), saved_before: bool) -> f64 {
+    use writing_engine::stroke::stroke_builder::StrokeBuilder;
+
+    let (sin, cos) = heading.to_radians().sin_cos();
+    let mut builder = StrokeBuilder::new("p", ToolType::FountainPen, style(&ToolType::FountainPen, 5.0, 1.0), 0);
+    for i in 0..30 {
+        let along = 4.0 * i as f32;
+        let mut point = StrokePoint::new(200.0 + along * cos, 200.0 + along * sin, 8 * i as u64);
+        point.pressure = 0.5;
+        (point.tilt_x, point.tilt_y) = lean;
+        builder.add_point(point);
+    }
+    let mut stroke = builder.finish().unwrap();
+    if saved_before {
+        // As a note from before the nib could turn stores it.
+        let mut json = serde_json::to_value(&stroke).unwrap();
+        assert!(json["style"].as_object_mut().unwrap().remove("nib_follows_tilt").is_some());
+        stroke = serde_json::from_value(json).unwrap();
+    }
+    let path = RenderItem::from_stroke(&stroke, false).path_d.expect("a ribbon").to_string();
+    let across: Vec<f64> = path
+        .split(['M', 'L', 'Z'])
+        .filter(|corner| !corner.is_empty())
+        .map(|corner| {
+            let (x, y) = corner.split_once(',').unwrap();
+            y.parse::<f64>().unwrap() * f64::from(cos) - x.parse::<f64>().unwrap() * f64::from(sin)
+        })
+        .collect();
+    across.iter().copied().fold(f64::MIN, f64::max) - across.iter().copied().fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn the_flat_nib_turns_with_the_lean_of_the_pen() {
+    // Leaning right, the edge lies level: broad downstrokes, thin crossbars. Leaning
+    // down it is the other way round, and in between, in between.
+    let (right, diagonal, down) = ((35.0, 0.0), (27.0, 27.0), (0.0, 35.0));
+    let downstroke = |lean| fountain_thickness(90.0, lean, false);
+    assert!(downstroke(right) > 6.0, "{}", downstroke(right));
+    assert!(downstroke(down) < downstroke(right) * 0.35, "{}", downstroke(down));
+    assert!(downstroke(diagonal) < downstroke(right) * 0.85 && downstroke(diagonal) > 3.0);
+    assert!((fountain_thickness(0.0, down, false) - downstroke(right)).abs() < 0.1);
+}
+
+#[test]
+fn a_level_stroke_at_a_writing_grip_does_not_vanish() {
+    // The pen leans right, so the nib lies level too: its short side draws.
+    for lean in [(23.0, 1.0), (29.0, 0.0), (24.0, 13.0), (21.0, 21.0)] {
+        let along: f32 = lean.1 / lean.0;
+        let thickness = fountain_thickness(along.atan().to_degrees(), lean, false);
+        assert!(thickness > 1.5 && thickness < 2.6, "{lean:?}: {thickness}");
+    }
+}
+
+#[test]
+fn fountain_pen_ink_saved_before_keeps_its_fixed_nib() {
+    for lean in [(35.0, 0.0), (0.0, 35.0), (-25.0, 25.0)] {
+        // Thinnest along the one fixed angle, -37.5 degrees, however the pen leaned.
+        assert!(fountain_thickness(-37.5, lean, true) < 0.2);
+        assert!(fountain_thickness(52.5, lean, true) > 5.0);
+    }
+}
+
+#[test]
+fn the_eraser_reaches_the_visible_edge_of_turning_nib_ink() {
+    let mut pen = style(&ToolType::FountainPen, 8.0, 1.0);
+    pen.nib_follows_tilt = true;
+    // Downwards with the pen leaning right: the nib's whole long side draws.
+    let mut ink = stroke(ToolType::FountainPen, pen, &[0.5; 30], (23.0, 1.0));
+    for (i, point) in ink.points.iter_mut().enumerate() {
+        (point.x, point.y) = (100.0, 100.0 + 6.0 * i as f32);
+    }
+    ink.refresh_metrics();
+    let half = RenderItem::from_stroke(&ink, false)
+        .path_d
+        .expect("a ribbon")
+        .split(['M', 'L', 'Z'])
+        .filter_map(|corner| corner.split_once(','))
+        .map(|(x, _)| x.parse::<f32>().unwrap() - 100.0)
+        .fold(0.0, f32::max);
+    assert!(stroke_intersects_circle(&ink, Point::new(100.0 + half + 5.8, 180.0), 6.0), "{half}");
+    assert!(!stroke_intersects_circle(&ink, Point::new(100.0 + half + 6.4, 180.0), 6.0), "{half}");
 }

@@ -132,15 +132,85 @@ pub fn points_to_path(points: &[InkPoint]) -> String {
 /// Fixed-angle nib ribbon: a union of per-segment quads offset along a constant
 /// nib direction, so calligraphic width variation survives as crisp vector.
 pub fn fountain_ribbon_path(points: &[InkPoint], width: f64) -> Option<String> {
-    fountain_ribbon_path_turned(points, width, 0.0)
+    fountain_ribbon_path_turned(points, width, 0.0, None)
+}
+
+/// The nib turns from its resting angle to the lean of the pen between these two
+/// tilts (0 upright, 1 flat); below the first the lean's direction is noise.
+const NIB_TURN_START: f64 = 0.05;
+const NIB_TURN_FULL: f64 = 0.25;
+/// The turning nib's short side, of its long one: without it a stroke along the
+/// lean, a level one at a usual grip, would have no width at all.
+const NIB_FLATNESS: f64 = 0.3;
+const NIB_STAMP_CORNERS: usize = 12;
+
+/// Half the nib's length for a point drawn at `point_width`.
+pub(crate) fn fountain_nib_half_length(width: f64, point_width: f64) -> f64 {
+    let stable_width = width * 0.38 + point_width * 0.62;
+    0.28_f64.max(stable_width * 0.64)
+}
+
+/// Direction of the flat nib for a pen leaning by these angles (degrees), as a
+/// unit vector, and its short side (of the long one). A nib has no front, so
+/// angles are mixed doubled: half a turn is none. Where the lean pulls square to
+/// the resting angle the direction is a toss-up; the nib is rounder there, so that
+/// a degree more or less does not show. Mirrors render-ribbon.js `fountainNib`.
+fn fountain_nib(tilt_x: f64, tilt_y: f64) -> (f64, f64, f64) {
+    let rest = (FOUNTAIN_NIB_ANGLE.cos(), FOUNTAIN_NIB_ANGLE.sin());
+    let rad = std::f64::consts::PI / 180.0;
+    let (tx, ty) = ((tilt_x * rad).tan(), (tilt_y * rad).tan());
+    let lean = js_hypot(tx, ty);
+    let flat = lean.atan() / (std::f64::consts::PI / 2.0);
+    let amount = ((flat - NIB_TURN_START) / (NIB_TURN_FULL - NIB_TURN_START)).clamp(0.0, 1.0);
+    if amount == 0.0 {
+        return (rest.0, rest.1, NIB_FLATNESS);
+    }
+    let doubled = |(x, y): (f64, f64)| (x * x - y * y, 2.0 * x * y);
+    let (rest_x, rest_y) = doubled(rest);
+    let (lean_x, lean_y) = doubled((tx / lean, ty / lean));
+    let x = rest_x * (1.0 - amount) + lean_x * amount;
+    let y = rest_y * (1.0 - amount) + lean_y * amount;
+    let length = js_hypot(x, y);
+    if length < 1e-6 {
+        return (rest.0, rest.1, 1.0);
+    }
+    let cos = (0.0_f64.max(1.0 + x / length) / 2.0).sqrt();
+    let sin = (0.0_f64.max(1.0 - x / length) / 2.0).sqrt();
+    let short = 1.0 - length.min(1.0) * (1.0 - NIB_FLATNESS);
+    (cos, if y < 0.0 { -sin } else { sin }, short)
+}
+
+/// The nib at every sample. `spacing` is the ribbon's own, so the samples are too.
+fn fountain_nibs(points: &[InkPoint], leans: &[RenderPoint], spacing: f64) -> Vec<(f64, f64, f64)> {
+    // The sampler carries one value per point: once per axis.
+    let axis = |tilt: fn(&RenderPoint) -> f32| {
+        let carried: Vec<InkPoint> = points
+            .iter()
+            .zip(leans)
+            .map(|(point, lean)| InkPoint { width: tilt(lean) as f64, ..*point })
+            .collect();
+        let samples = collect_stroke_samples(&carried, spacing);
+        smooth_values(&samples.iter().map(|sample| sample.width).collect::<Vec<_>>())
+    };
+    let (tilt_x, tilt_y) = (axis(|point| point.tilt_x), axis(|point| point.tilt_y));
+    let mut nibs: Vec<(f64, f64, f64)> = Vec::with_capacity(tilt_x.len());
+    for (x, y) in tilt_x.into_iter().zip(tilt_y) {
+        let nib = fountain_nib(x, y);
+        // The end that was nearer stays on its side, or the ribbon crosses over.
+        let flipped = nibs.last().is_some_and(|last| last.0 * nib.0 + last.1 * nib.1 < 0.0);
+        nibs.push(if flipped { (-nib.0, -nib.1, nib.2) } else { nib });
+    }
+    nibs
 }
 
 /// [`fountain_ribbon_path`] with the nib turned by `rotation` degrees, for ink on
-/// a page that was turned after it was written. Whole quarter turns.
+/// a page that was turned after it was written. Whole quarter turns. With `leans`
+/// (the points' own tilts) the nib follows the pen (`StrokeStyle::nib_follows_tilt`).
 pub fn fountain_ribbon_path_turned(
     points: &[InkPoint],
     width: f64,
     rotation: f32,
+    leans: Option<&[RenderPoint]>,
 ) -> Option<String> {
     // The `.max` with the length term only ever engages far past any real
     // stroke (FOUNTAIN_MAX_SAMPLES); below it this is the original
@@ -156,40 +226,148 @@ pub fn fountain_ribbon_path_turned(
     let half_lengths = smooth_values(
         &samples
             .iter()
-            .map(|sample| {
-                let stable_width = width * 0.38 + sample.width * 0.62;
-                0.28_f64.max(stable_width * 0.64)
-            })
+            .map(|sample| fountain_nib_half_length(width, sample.width))
             .collect::<Vec<_>>(),
     );
     let half_at = |index: usize| 0.05_f64.max(half_lengths[index]);
 
-    let (cos, sin) = (FOUNTAIN_NIB_ANGLE.cos(), FOUNTAIN_NIB_ANGLE.sin());
-    // Swapped, not recomputed, so JS and Rust agree to the last digit.
-    let (nx, ny) = match (rotation / 90.0).round().rem_euclid(4.0) as u8 {
-        1 => (-sin, cos),
-        2 => (-cos, -sin),
-        3 => (sin, -cos),
-        _ => (cos, sin),
+    let nibs = leans.map(|leans| fountain_nibs(points, leans, spacing));
+    let nib_at = |index: usize| {
+        let (x, y, short) = match &nibs {
+            Some(nibs) => nibs[index],
+            None => (FOUNTAIN_NIB_ANGLE.cos(), FOUNTAIN_NIB_ANGLE.sin(), 0.0),
+        };
+        // Swapped, not recomputed, so JS and Rust agree to the last digit.
+        let (x, y) = match (rotation / 90.0).round().rem_euclid(4.0) as u8 {
+            1 => (-y, x),
+            2 => (-x, -y),
+            3 => (y, -x),
+            _ => (x, y),
+        };
+        (x, y, short)
     };
+    // Where an oval nib touches the edge of the line it draws: from the sample to
+    // either side, and whether its short side adds to what the long one covers.
+    let rim_at = |index: usize| {
+        let from = samples[index.saturating_sub(1)];
+        let to = samples[(index + 1).min(samples.len() - 1)];
+        let (mut dx, mut dy) = (to.x - from.x, to.y - from.y);
+        if dx == 0.0 && dy == 0.0 {
+            (dx, dy) = (to.x - samples[index].x, to.y - samples[index].y);
+        }
+        let (nx, ny, flatness) = nib_at(index);
+        let long = half_at(index);
+        let short = long * flatness;
+        let p = long * (ny * dx - nx * dy);
+        let q = short * (nx * dx + ny * dy);
+        let r = js_hypot(p, q);
+        if r == 0.0 {
+            return ((nx * long, ny * long), false);
+        }
+        let rim = (
+            (nx * long * p - ny * short * q) / r,
+            (ny * long * p + nx * short * q) / r,
+        );
+        (rim, q.abs() > p.abs() * 0.2)
+    };
+    // The nib itself, wound like the quads.
+    let stamp_at = |index: usize| {
+        let (nx, ny, flatness) = nib_at(index);
+        let long = half_at(index);
+        let short = long * flatness;
+        let mut path = String::new();
+        for step in 0..NIB_STAMP_CORNERS {
+            let angle = step as f64 * 2.0 * std::f64::consts::PI / NIB_STAMP_CORNERS as f64;
+            let (u, v) = (long * angle.cos(), short * angle.sin());
+            path.push(if step == 0 { 'M' } else { 'L' });
+            path.push_str(&corner(
+                samples[index].x + nx * u - ny * v,
+                samples[index].y + ny * u + nx * v,
+            ));
+        }
+        path + "Z"
+    };
+    // Samples that show the nib itself: both ends, sharp corners, and where the line
+    // turns past the nib's own direction. There the edge runs around the nib within
+    // a step, and the straight sides of the sweeps would leave a dent.
+    let last = samples.len() - 1;
+    let mut stamps = vec![false; samples.len()];
+    stamps[0] = nibs.is_some();
+    stamps[last] = nibs.is_some();
     let mut d = String::new();
+    let mut rim = rim_at(0);
     for index in 0..samples.len() - 1 {
         let a = samples[index];
         let b = samples[index + 1];
         let ha = half_at(index);
         let hb = half_at(index + 1);
-        d.push_str(&quad(
-            (a.x + nx * ha, a.y + ny * ha),
-            (b.x + nx * hb, b.y + ny * hb),
-            (b.x - nx * hb, b.y - ny * hb),
-            (a.x - nx * ha, a.y - ny * ha),
+        let (nax, nay, _) = nib_at(index);
+        let (nbx, nby, _) = nib_at(index + 1);
+        d.push_str(&sweep(
+            (a.x, a.y),
+            (nax * ha, nay * ha),
+            (b.x, b.y),
+            (nbx * hb, nby * hb),
+            nibs.is_some(),
         ));
+        if nibs.is_none() {
+            continue;
+        }
+        let next = rim_at(index + 1);
+        if rim.1 || next.1 {
+            // Both sides are the same line, so take the end of b's that is nearer.
+            let ((ax, ay), (bx, by)) = (rim.0, next.0);
+            let dot = ax * bx + ay * by;
+            let side = if dot < 0.0 { -1.0 } else { 1.0 };
+            d.push_str(&sweep((a.x, a.y), (ax, ay), (b.x, b.y), (bx * side, by * side), true));
+            if dot < 0.7 * js_hypot(ax, ay) * js_hypot(bx, by) {
+                stamps[index] = true;
+                stamps[index + 1] = true;
+            }
+        }
+        rim = next;
+        if index < last - 1 {
+            let c = samples[index + 2];
+            let (ux, uy, vx, vy) = (b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y);
+            if ux * vx + uy * vy < 0.5 * js_hypot(ux, uy) * js_hypot(vx, vy) {
+                stamps[index + 1] = true;
+            }
+        }
+    }
+    for index in (0..=last).filter(|&index| stamps[index]) {
+        d.push_str(&stamp_at(index));
     }
     if d.is_empty() {
         None
     } else {
         Some(d)
     }
+}
+
+/// The area an edge covers from `a` (held at `va` either side) to `b`.
+fn sweep(a: (f64, f64), va: (f64, f64), b: (f64, f64), vb: (f64, f64), turning: bool) -> String {
+    let a1 = (a.0 + va.0, a.1 + va.1);
+    let b1 = (b.0 + vb.0, b.1 + vb.1);
+    let b2 = (b.0 - vb.0, b.1 - vb.1);
+    let a2 = (a.0 - va.0, a.1 - va.1);
+    // A nib that turns while it runs along itself crosses over: that quad winds
+    // both ways and would punch holes, its two triangles do not.
+    if turning && triangle_area(a1, b1, b2) * triangle_area(a1, b2, a2) < 0.0 {
+        triangle(a1, b1, b2) + &triangle(a1, b2, a2)
+    } else {
+        quad(a1, b1, b2, a2)
+    }
+}
+
+/// Twice the signed area.
+fn triangle_area(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+/// Wound like [`quad`].
+fn triangle(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> String {
+    let (b, c) = if triangle_area(a, b, c) < 0.0 { (c, b) } else { (b, c) };
+    format!("M{}L{}L{}Z", corner(a.0, a.1), corner(b.0, b.1), corner(c.0, c.1))
 }
 
 /// One ribbon quad `[a+, b+, b-, a-]`, wound consistently: the shoelace area is
@@ -394,18 +572,20 @@ pub struct InkPath {
 }
 
 pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Option<InkPath> {
-    build_ink_path_for(tool, width, points, false, 0.0)
+    build_ink_path_for(tool, width, points, false, 0.0, false)
 }
 
 /// [`build_ink_path`] with what the stroke itself adds: `point_widths`
 /// (`RenderItem::point_widths`, pens only) and the nib's `rotation` in degrees
-/// (`Stroke::text_rotation`, fountain pen only).
+/// (`Stroke::text_rotation`) and whether it follows the pen's lean
+/// (`StrokeStyle::nib_follows_tilt`), both fountain pen only.
 pub fn build_ink_path_for(
     tool: &ToolType,
     width: f32,
     render_points: &[RenderPoint],
     point_widths: bool,
     rotation: f32,
+    nib_follows_tilt: bool,
 ) -> Option<InkPath> {
     let points: Vec<InkPoint> = render_points.iter().map(InkPoint::from).collect();
     if points.len() < 2 {
@@ -436,7 +616,12 @@ pub fn build_ink_path_for(
 
     match tool {
         ToolType::Highlighter => stroked(&points),
-        ToolType::FountainPen => match fountain_ribbon_path_turned(&points, base, rotation) {
+        ToolType::FountainPen => match fountain_ribbon_path_turned(
+            &points,
+            base,
+            rotation,
+            nib_follows_tilt.then_some(render_points),
+        ) {
             Some(d) => Some(InkPath {
                 d,
                 joins: String::new(),
@@ -537,11 +722,11 @@ mod tests {
                 }).sum::<f64>().abs() / 2.0
             }).sum()
         };
-        let written = area(fountain_ribbon_path_turned(&line(80.0, 0.0), 5.0, 0.0).unwrap());
+        let written = area(fountain_ribbon_path_turned(&line(80.0, 0.0), 5.0, 0.0, None).unwrap());
         // A clockwise turn takes the horizontal line to a vertical one.
-        let turned = area(fountain_ribbon_path_turned(&line(0.0, 80.0), 5.0, 90.0).unwrap());
+        let turned = area(fountain_ribbon_path_turned(&line(0.0, 80.0), 5.0, 90.0, None).unwrap());
         assert!((written - turned).abs() < written * 0.01, "{written} {turned}");
-        let unturned = area(fountain_ribbon_path_turned(&line(0.0, 80.0), 5.0, 0.0).unwrap());
+        let unturned = area(fountain_ribbon_path_turned(&line(0.0, 80.0), 5.0, 0.0, None).unwrap());
         assert!((written - unturned).abs() > written * 0.1);
     }
 

@@ -206,9 +206,13 @@ pub struct RenderItem {
     /// Pen and ballpoint: draw at the point widths however little they vary
     /// (`ink_path::pen_needs_ribbon`). Set for strokes stronger than the
     /// original pressure strength 1; ink saved at that strength keeps its look.
-    /// Last field, so the JS decoder reads it last (one bincode bool byte).
     #[serde(default)]
     pub point_widths: bool,
+    /// Fountain pen: the nib is held along the lean of the pen
+    /// (`StrokeStyle::nib_follows_tilt`). Last field, so the JS decoder reads it
+    /// last (one bincode bool byte).
+    #[serde(default)]
+    pub nib_follows_tilt: bool,
 }
 
 impl RenderItem {
@@ -247,6 +251,7 @@ impl RenderItem {
             text_rotation: image.rotation,
             text_bold: false,
             point_widths: false,
+            nib_follows_tilt: false,
         }
     }
 
@@ -277,6 +282,7 @@ impl RenderItem {
                     &render_points,
                     point_widths,
                     stroke.text_rotation,
+                    stroke.style.nib_follows_tilt,
                 )
             })
         };
@@ -311,6 +317,7 @@ impl RenderItem {
             text_rotation: stroke.text_rotation,
             text_bold: stroke.text_bold,
             point_widths,
+            nib_follows_tilt: stroke.style.nib_follows_tilt,
         }
     }
 

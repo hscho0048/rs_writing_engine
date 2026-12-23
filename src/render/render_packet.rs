@@ -374,6 +374,7 @@ mod tests {
                 // True for the same reason: a false byte is indistinguishable from padding.
                 text_bold: true,
                 point_widths: true,
+                nib_follows_tilt: true,
             }],
             dirty_regions: vec![DirtyRegion::new(Rect::new(1.0, 1.0, 1.0, 1.0))],
             deleted_stroke_ids: vec!["d1".to_string()],

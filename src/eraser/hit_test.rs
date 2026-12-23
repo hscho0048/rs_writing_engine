@@ -1,4 +1,5 @@
 use crate::geometry::Point;
+use crate::render::ink_path::fountain_nib_half_length;
 use crate::render::render_item::RenderItem;
 use crate::stroke::stroke::Stroke;
 use crate::tool::tool_type::ToolType;
@@ -11,12 +12,18 @@ pub(super) fn segment_half_widths(stroke: &Stroke) -> impl Fn(usize) -> f32 {
     let drawn = (stroke.style.tilt_dynamics_active()
         && matches!(stroke.tool_type, ToolType::Pencil | ToolType::FountainPen))
     .then(|| stroke.tessellation.get_or_fill(|| RenderItem::tessellate(stroke, &stroke.points)));
+    let nib = stroke.style.nib_follows_tilt;
+    let half_width = move |width: f32| match nib {
+        // The flat nib's long side.
+        true => fountain_nib_half_length(f64::from(base) * 2.0, f64::from(width)) as f32,
+        false => width * 0.5,
+    };
     move |index| {
         let Some(points) = &drawn else { return base };
         [index, index + 1]
             .into_iter()
             .filter_map(|index| points.get(index))
-            .fold(base, |half, point| half.max(point.width * 0.5))
+            .fold(base, |half, point| half.max(half_width(point.width)))
     }
 }
 

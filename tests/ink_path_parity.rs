@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use writing_engine::render::ink_path::{
-    build_ink_path, fountain_ribbon_path, points_to_path, stroke_has_width_variation,
+    build_ink_path_for, fountain_ribbon_path, points_to_path, stroke_has_width_variation,
     variable_width_ribbon, InkPoint, FOUNTAIN_NIB_ANGLE,
 };
 use writing_engine::render::js_number::{js_hypot, js_number_to_string, js_round};
@@ -122,8 +122,8 @@ fn render_points(case: &serde_json::Value) -> Vec<RenderPoint> {
             pressure: point["pressure"].as_f64().expect("pressure") as f32,
             width: point["width"].as_f64().expect("width") as f32,
             speed: 0.0,
-            tilt_x: 0.0,
-            tilt_y: 0.0,
+            tilt_x: point["tilt_x"].as_f64().expect("tilt_x") as f32,
+            tilt_y: point["tilt_y"].as_f64().expect("tilt_y") as f32,
             azimuth: 0.0,
             altitude: 0.0,
             twist: 0.0,
@@ -178,6 +178,8 @@ fn every_builder_matches_the_javascript_oracle_byte_for_byte() {
                     "[{name}] pointsToPath"
                 );
             }
+            // The dispatcher below draws these.
+            "fountain_ribbon" if case["nib_follows_tilt"] == true => {}
             "fountain_ribbon" => {
                 let actual = fountain_ribbon_path(&points, width)
                     .unwrap_or_else(|| panic!("[{name}] expected a fountain ribbon"));
@@ -199,7 +201,14 @@ fn every_builder_matches_the_javascript_oracle_byte_for_byte() {
         // The dispatcher has to pick the same branch the frontend renderer does —
         // for every ink tool, pencil included. Pencil ships its FOOTPRINT (its
         // ribbon), the same string the JS oracle recorded as `path_d`.
-        let built = build_ink_path(&tool_of(tool), case["width"].as_f64().expect("width") as f32, &render_points(case));
+        let built = build_ink_path_for(
+            &tool_of(tool),
+            case["width"].as_f64().expect("width") as f32,
+            &render_points(case),
+            false,
+            0.0,
+            case["nib_follows_tilt"] == true,
+        );
         match built {
             Some(path) => {
                 assert_eq!(path.d, expected["path_d"].as_str().expect("path_d"), "[{name}] build_ink_path d");
