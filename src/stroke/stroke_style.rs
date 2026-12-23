@@ -32,7 +32,8 @@ pub struct StrokeStyle {
     #[serde(default)]
     pub tilt_dynamics: bool,
     /// The fountain pen's flat nib is held along the lean of the pen instead of at
-    /// its one fixed angle. Set by `StrokeBuilder` on new ink; ink saved without it
+    /// its one fixed angle; the pencil is thin and dark on its point and broad and
+    /// pale on its side. Set by `StrokeBuilder` on new ink; ink saved without it
     /// keeps the look it was written with.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nib_follows_tilt: bool,

@@ -12,7 +12,7 @@ pub(super) fn segment_half_widths(stroke: &Stroke) -> impl Fn(usize) -> f32 {
     let drawn = (stroke.style.tilt_dynamics_active()
         && matches!(stroke.tool_type, ToolType::Pencil | ToolType::FountainPen))
     .then(|| stroke.tessellation.get_or_fill(|| RenderItem::tessellate(stroke, &stroke.points)));
-    let nib = stroke.style.nib_follows_tilt;
+    let nib = stroke.style.nib_follows_tilt && stroke.tool_type == ToolType::FountainPen;
     let half_width = move |width: f32| match nib {
         // The flat nib's long side.
         true => fountain_nib_half_length(f64::from(base) * 2.0, f64::from(width)) as f32,

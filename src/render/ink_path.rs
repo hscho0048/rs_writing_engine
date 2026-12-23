@@ -33,7 +33,7 @@ use crate::tool::tool_type::ToolType;
 use super::js_number::{js_hypot, js_number_to_string, round2};
 use super::ink_samples::{
     chaikin_smooth, collect_stroke_samples, limit_width_slope, path_length, reach_end,
-    ribbon_spacing, smooth_values, smooth_width_series, Sample,
+    ribbon_spacing, smooth_width_series, Sample,
 };
 
 /// Nib direction for the fountain pen, `-PI / 4.8` (render-ribbon.js
@@ -142,7 +142,7 @@ const NIB_TURN_FULL: f64 = 0.25;
 /// The turning nib's short side, of its long one: without it a stroke along the
 /// lean, a level one at a usual grip, would have no width at all.
 const NIB_FLATNESS: f64 = 0.3;
-const NIB_STAMP_CORNERS: usize = 12;
+const NIB_STAMP_CORNERS: usize = 20;
 
 /// Half the nib's length for a point drawn at `point_width`.
 pub(crate) fn fountain_nib_half_length(width: f64, point_width: f64) -> f64 {
@@ -180,8 +180,29 @@ fn fountain_nib(tilt_x: f64, tilt_y: f64) -> (f64, f64, f64) {
     (cos, if y < 0.0 { -sin } else { sin }, short)
 }
 
-/// The nib at every sample. `spacing` is the ribbon's own, so the samples are too.
-fn fountain_nibs(points: &[InkPoint], leans: &[RenderPoint], spacing: f64) -> Vec<(f64, f64, f64)> {
+/// Rounded before it is sampled: a broad nib shows every corner of a line the pen
+/// reported in long steps. The step does not grow with the stroke, or ink already
+/// written would shift while the pen moves on.
+fn rounded_centreline(points: &[InkPoint], width: f64) -> Vec<Sample> {
+    let raw = points
+        .iter()
+        .map(|point| Sample { x: point.x, y: point.y, width: point.width, angle: None })
+        .collect();
+    let curve: Vec<InkPoint> = chaikin_smooth(raw, 2, true)
+        .into_iter()
+        .map(|sample| InkPoint { x: sample.x, y: sample.y, width: sample.width })
+        .collect();
+    let spacing = 0.8_f64.max(width * 0.15).max(path_length(&curve) / 8000.0);
+    let mut samples = collect_stroke_samples(&curve, spacing);
+    if samples.len() < 2 {
+        return samples;
+    }
+    reach_end(&mut samples, points[points.len() - 1], spacing);
+    samples
+}
+
+/// The nib at every sample of [`rounded_centreline`].
+fn fountain_nibs(points: &[InkPoint], leans: &[RenderPoint], width: f64) -> Vec<(f64, f64, f64)> {
     // The sampler carries one value per point: once per axis.
     let axis = |tilt: fn(&RenderPoint) -> f32| {
         let carried: Vec<InkPoint> = points
@@ -189,8 +210,8 @@ fn fountain_nibs(points: &[InkPoint], leans: &[RenderPoint], spacing: f64) -> Ve
             .zip(leans)
             .map(|(point, lean)| InkPoint { width: tilt(lean) as f64, ..*point })
             .collect();
-        let samples = collect_stroke_samples(&carried, spacing);
-        smooth_values(&samples.iter().map(|sample| sample.width).collect::<Vec<_>>())
+        let samples = rounded_centreline(&carried, width);
+        smooth_width_series(samples.iter().map(|sample| sample.width).collect(), 3)
     };
     let (tilt_x, tilt_y) = (axis(|point| point.tilt_x), axis(|point| point.tilt_y));
     let mut nibs: Vec<(f64, f64, f64)> = Vec::with_capacity(tilt_x.len());
@@ -218,20 +239,24 @@ pub fn fountain_ribbon_path_turned(
     let spacing = 1.0_f64
         .max(width * 0.24)
         .max(path_length(points) / FOUNTAIN_MAX_SAMPLES);
-    let samples = collect_stroke_samples(points, spacing);
+    let samples = match leans {
+        Some(_) => rounded_centreline(points, width),
+        None => collect_stroke_samples(points, spacing),
+    };
     if samples.len() < 2 {
         return None;
     }
 
-    let half_lengths = smooth_values(
-        &samples
+    let half_lengths = smooth_width_series(
+        samples
             .iter()
             .map(|sample| fountain_nib_half_length(width, sample.width))
-            .collect::<Vec<_>>(),
+            .collect(),
+        if leans.is_some() { 3 } else { 1 },
     );
     let half_at = |index: usize| 0.05_f64.max(half_lengths[index]);
 
-    let nibs = leans.map(|leans| fountain_nibs(points, leans, spacing));
+    let nibs = leans.map(|leans| fountain_nibs(points, leans, width));
     let nib_at = |index: usize| {
         let (x, y, short) = match &nibs {
             Some(nibs) => nibs[index],
@@ -268,7 +293,7 @@ pub fn fountain_ribbon_path_turned(
             (nx * long * p - ny * short * q) / r,
             (ny * long * p + nx * short * q) / r,
         );
-        (rim, q.abs() > p.abs() * 0.2)
+        (rim, q.abs() > p.abs() * 0.1)
     };
     // The nib itself, wound like the quads.
     let stamp_at = |index: usize| {
@@ -541,7 +566,7 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> 
         return None;
     }
     reach_end(&mut samples, points[points.len() - 1], spacing);
-    let samples = chaikin_smooth(samples, 2);
+    let samples = chaikin_smooth(samples, 2, false);
     let mut half_widths = smooth_width_series(
         samples
             .iter()

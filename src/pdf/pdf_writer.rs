@@ -7,7 +7,7 @@ use crate::stroke::stroke_style::BlendMode;
 use crate::search::handwriting_index::HandwritingIndexEntry;
 use crate::storage::document_data::DocumentData;
 use crate::storage::page_data::PageData;
-use crate::stroke::stroke::Stroke;
+use crate::stroke::stroke::{pencil_grain_fill, Stroke};
 use crate::tool::tool_type::ToolType;
 
 use super::annotations::{
@@ -264,7 +264,7 @@ fn append_stroke(
     let (red, green, blue, colour_alpha) =
         parse_color(&stroke.style.color).unwrap_or((0.0, 0.0, 0.0, 1.0));
     let grain = if matches!(stroke.tool_type, ToolType::Pencil) {
-        PENCIL_GRAIN_COVERAGE
+        PENCIL_GRAIN_COVERAGE + (1.0 - PENCIL_GRAIN_COVERAGE) * pencil_grain_fill(stroke)
     } else {
         1.0
     };
@@ -332,7 +332,8 @@ fn append_stroke(
 }
 
 /// Pencil ink on screen is masked by the grain tile; without the grain a solid
-/// export at the stroke's own opacity would print far darker.
+/// export at the stroke's own opacity would print far darker. The point of an
+/// upright pencil fills part of it.
 const PENCIL_GRAIN_COVERAGE: f32 = 0.5;
 
 /// (opacity in percent, multiply blend) of one `ExtGState`.
@@ -392,6 +393,44 @@ pub(super) fn pdf_text_string(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upright_pencil_exports_as_dark_as_it_looks() {
+        use crate::stroke::stroke_point::StrokePoint;
+        use crate::stroke::stroke_style::StrokeStyle;
+
+        // The stroke's alpha in percent, by the pen's tilt.
+        let alpha = |tilt_x: f32, new_ink: bool| {
+            let style = StrokeStyle {
+                tilt_enabled: true,
+                tilt_dynamics: true,
+                nib_follows_tilt: new_ink,
+                ..StrokeStyle::pen("#3f403d", 3.0)
+            };
+            let points = (0..5)
+                .map(|i| {
+                    let mut point = StrokePoint::new(100.0 + 9.0 * i as f32, 100.0, i);
+                    point.tilt_x = tilt_x;
+                    point
+                })
+                .collect();
+            let mut document = DocumentData::new("doc", "Pencil", 612.0, 792.0);
+            let page = &mut document.pages[0];
+            let id = page.page_id.clone();
+            page.add_stroke(Stroke::new("s".into(), id, ToolType::Pencil, style, points, 0));
+            let pdf = export_document_to_pdf(&document, &PdfExportOptions::default(), &[]).unwrap();
+            let text = String::from_utf8_lossy(&pdf).into_owned();
+            text.split("/ca ")
+                .skip(1)
+                .map(|rest| rest.split(|c: char| !(c.is_ascii_digit() || c == '.')).next().unwrap().parse::<f32>().unwrap())
+                .map(|value| (value * 100.0).round() as u32)
+                .filter(|percent| !FIXED_STATES.iter().any(|(fixed, _)| fixed == percent))
+                .max()
+        };
+        assert_eq!(alpha(2.0, true), Some(88), "point");
+        assert_eq!(alpha(29.0, true), Some(44), "grip");
+        assert_eq!(alpha(2.0, false), Some(50), "saved before");
+    }
 
     #[test]
     fn rejects_an_empty_document() {

@@ -28,8 +28,17 @@ const SHADE_START: f32 = 0.42;
 const SHADE_FULL: f32 = 0.56;
 /// Pencil width at full shade is its tilt-free width × (1 + this), and the width
 /// cap (× base) leaves room for it.
-const PENCIL_SHADE_WIDEN: f32 = 1.6;
-const PENCIL_SHADE_MAX_RATIO: f32 = 3.2;
+const PENCIL_SHADE_WIDEN: f32 = 2.0;
+const PENCIL_SHADE_MAX_RATIO: f32 = 3.8;
+/// The same for ink without `StrokeStyle::nib_follows_tilt`, which keeps its look.
+const SAVED_PENCIL_SHADE_WIDEN: f32 = 1.6;
+const SAVED_PENCIL_SHADE_MAX_RATIO: f32 = 3.2;
+pub(crate) const SAVED_PENCIL_SHADE_FADE: f32 = 0.2;
+/// Below a writing grip the pencil stands on its point: from `flat` POINT_END up
+/// to upright (POINT_FULL) its line narrows by POINT_NARROW.
+const POINT_FULL: f32 = 0.08;
+const POINT_END: f32 = 0.3;
+const PENCIL_POINT_NARROW: f32 = 0.35;
 /// How far the fountain pen widens with the lean of the pen (at 90 degrees).
 const FOUNTAIN_TILT_BOOST: f32 = 0.6;
 /// Laid down past the writing grip, the fountain pen lays a broader line, as the
@@ -42,15 +51,28 @@ const NIB_START: f32 = 0.05;
 const NIB_FULL: f32 = 0.25;
 /// Fountain pen width cap (× base).
 const FOUNTAIN_MAX_RATIO: f32 = 1.72;
-/// How much a fully shaded pencil stroke lightens. Kept small on purpose: the
-/// fade is one opacity per stroke (the mean shade of its points), so a strong
-/// one lagged behind the pen and re-tinted the part already drawn; the width,
-/// per point, carries the effect.
-pub(crate) const PENCIL_SHADE_FADE: f32 = 0.2;
+/// How much a fully shaded pencil stroke lightens, and how much a writing grip
+/// does against the upright point.
+// ponytail: one opacity per stroke (the mean over its points), so laying the pencil
+// down mid-stroke re-tints the part already drawn; opacity per point needs the
+// pencil drawn in pieces.
+pub(crate) const PENCIL_GRIP_FADE: f32 = 0.12;
+pub(crate) const PENCIL_SHADE_FADE: f32 = 0.55;
 
 /// 0 up to a writing grip, 1 with the pen laid down (smoothstep between).
 pub fn shade_amount(flat: f32) -> f32 {
-    let t = ((flat - SHADE_START) / (SHADE_FULL - SHADE_START)).clamp(0.0, 1.0);
+    smoothstep(flat, SHADE_START, SHADE_FULL)
+}
+
+/// 1 with the pen upright, 0 from an ordinary writing grip on. `None` at 0/0: a
+/// mouse, a finger and a pen without tilt report that, not an upright pencil.
+pub(crate) fn point_amount(point: &StrokePoint) -> Option<f32> {
+    let reported = point.tilt_x != 0.0 || point.tilt_y != 0.0;
+    reported.then(|| 1.0 - smoothstep(tilt_orientation(point).1, POINT_FULL, POINT_END))
+}
+
+fn smoothstep(value: f32, from: f32, to: f32) -> f32 {
+    let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -69,7 +91,8 @@ impl StrokeStyle {
             return self.width * 0.8;
         }
         let max_ratio = match tool_type {
-            ToolType::Pencil => PENCIL_SHADE_MAX_RATIO,
+            ToolType::Pencil if self.nib_follows_tilt => PENCIL_SHADE_MAX_RATIO,
+            ToolType::Pencil => SAVED_PENCIL_SHADE_MAX_RATIO,
             ToolType::FountainPen => FOUNTAIN_SHADE_MAX_RATIO,
             _ => return self.width * 0.8,
         };
@@ -149,14 +172,21 @@ impl StrokeStyle {
             _ => (curve(0.62, 0.42, 0.72), 0.45, 1.45),
         };
 
+        // The pencil's point, whatever the pressure strength: applied last.
+        let mut narrow = 1.0;
         // Dynamics multiply on top of the magnitude boost above. Off, nothing
         // here runs, so the result is bit-identical to the pre-D curve.
         if dynamics {
             let (azimuth, flat) = tilt_orientation(point);
             match tool_type {
                 // Side of the lead: wider, with room to widen.
+                ToolType::Pencil if !self.nib_follows_tilt => {
+                    factor *= 1.0 + SAVED_PENCIL_SHADE_WIDEN * shade_amount(flat);
+                    max_ratio = SAVED_PENCIL_SHADE_MAX_RATIO;
+                }
                 ToolType::Pencil => {
                     factor *= 1.0 + PENCIL_SHADE_WIDEN * shade_amount(flat);
+                    narrow = 1.0 - PENCIL_POINT_NARROW * point_amount(point).unwrap_or(0.0);
                     max_ratio = PENCIL_SHADE_MAX_RATIO;
                 }
                 // Nib angle: widest when the stroke runs across the azimuth.
@@ -184,7 +214,12 @@ impl StrokeStyle {
         let high = 1.0 + sensitivity * (max_ratio - 1.0);
         let min_width = (self.width * low).max(0.25);
         let max_width = (self.width * high).max(0.35);
-        (self.width * adjusted).clamp(min_width, max_width.max(min_width))
+        let width = (self.width * adjusted).clamp(min_width, max_width.max(min_width));
+        if narrow < 1.0 {
+            (width * narrow).max(0.25)
+        } else {
+            width
+        }
     }
 }
 
@@ -334,6 +369,7 @@ mod tests {
         let pressure_off = |tool: &ToolType| {
             let mut style = dynamic(tool, true);
             style.pressure_enabled = false;
+            style.nib_follows_tilt = true;
             style
         };
         // Pencil: press strength and speed are ignored, tilt is not.
@@ -346,10 +382,10 @@ mod tests {
         };
         assert_eq!(width(0.1, 0.0, 0.0), style.width, "upright = exactly base");
         assert_eq!(width(0.1, 40.0, 0.0).to_bits(), width(0.9, 40.0, 2000.0).to_bits());
-        // 2.9504× base: the same number editor-prediction.selfcheck.cjs pins for
+        // 3.4035× base: the same number editor-prediction.selfcheck.cjs pins for
         // the wet-preview mirror, so the two cannot drift apart.
         let ratio = width(0.5, 40.0, 0.0) / style.width;
-        assert!((ratio - 2.9504).abs() < 1e-3, "{ratio}");
+        assert!((ratio - 3.4035).abs() < 1e-3, "{ratio}");
         // Fountain upright: the neutral 1.0, not the full-pressure 1.38x.
         let tool = ToolType::FountainPen;
         let upright = pressure_off(&tool).effective_width_for_point(&tool, &tilted(0.2, 0.0, 0.0), None);
@@ -368,25 +404,33 @@ mod tests {
     fn writing_grip_does_not_shade_but_laying_the_pencil_down_does() {
         use crate::stroke::stroke::Stroke;
         let tool = ToolType::Pencil;
+        let new_ink = |on: bool| StrokeStyle { nib_follows_tilt: on, ..dynamic(&tool, on) };
         let stroke = |tilt: f32, on: bool| {
             let points = (0..4).map(|_| tilted(0.5, tilt, tilt)).collect();
-            Stroke::new("s".into(), "p".into(), tool.clone(), dynamic(&tool, on), points, 0)
+            Stroke::new("s".into(), "p".into(), tool.clone(), new_ink(on), points, 0)
         };
         let width = |s: &Stroke| s.style.effective_width_for_point(&tool, &s.points[0], None);
-        // The device-measured writing grip (24°/13° at its steepest): bit-identical
-        // to dynamics off.
+        // The device-measured writing grip (24°/13°): the width of dynamics off, and
+        // the ordinary grey between the dark point and the pale side.
         let grip = |on: bool| {
             let points = (0..4).map(|_| tilted(0.5, 24.0, 13.0)).collect();
-            Stroke::new("s".into(), "p".into(), tool.clone(), dynamic(&tool, on), points, 0)
+            Stroke::new("s".into(), "p".into(), tool.clone(), new_ink(on), points, 0)
         };
         let (on, off) = (grip(true), grip(false));
         assert!(tilt_orientation(&on.points[0]).1 < SHADE_START);
-        assert_eq!(width(&on).to_bits(), width(&off).to_bits());
-        assert_eq!(on.effective_opacity(), off.effective_opacity());
+        assert!((width(&on) / width(&off) - 1.0).abs() < 0.01, "{} {}", width(&on), width(&off));
+        assert!((on.effective_opacity() / off.effective_opacity() - 0.88).abs() < 0.01);
+        // Stood up: thin and dark. A mouse has no tilt to read either way.
+        let point = stroke(3.0, true);
+        assert!(width(&point) < width(&on) * 0.7, "{} {}", width(&point), width(&on));
+        assert!(point.effective_opacity() > on.effective_opacity() * 1.1);
+        let mouse = |on| stroke(0.0, on);
+        assert_eq!(width(&mouse(true)), width(&mouse(false)));
+        assert_eq!(mouse(true).effective_opacity(), mouse(false).effective_opacity());
         // Laid down the way the same hand shades (40°/40°): clearly wider and lighter.
         let shading = stroke(40.0, true);
-        assert!(width(&shading) > width(&on) * 1.5, "{} {}", width(&shading), width(&on));
-        assert!(shading.effective_opacity() < on.effective_opacity() * 0.9);
+        assert!(width(&shading) > width(&on) * 2.5, "{} {}", width(&shading), width(&on));
+        assert!(shading.effective_opacity() < on.effective_opacity() * 0.6);
     }
 
     #[test]
@@ -394,7 +438,7 @@ mod tests {
         use crate::stroke::stroke::Stroke;
         let alpha = |tilt: f32, on: bool| {
             let points = (0..4).map(|_| tilted(0.5, tilt, 0.0)).collect();
-            let style = dynamic(&ToolType::Pencil, on);
+            let style = StrokeStyle { nib_follows_tilt: on, ..dynamic(&ToolType::Pencil, on) };
             Stroke::new("s".into(), "p".into(), ToolType::Pencil, style, points, 0)
                 .effective_opacity()
         };
@@ -402,8 +446,7 @@ mod tests {
         assert_eq!(alpha(0.0, true), opacity);
         assert_eq!(alpha(60.0, false), opacity);
         assert!(
-            (alpha(60.0, true) - opacity * (1.0 - PENCIL_SHADE_FADE * shade_amount(2.0 / 3.0))).abs()
-                < 1e-4
+            (alpha(60.0, true) - opacity * (1.0 - PENCIL_SHADE_FADE) * (1.0 - PENCIL_GRIP_FADE)).abs() < 1e-4
         );
         assert!(alpha(60.0, true) < alpha(40.0, true));
         assert!(alpha(40.0, true) < opacity);

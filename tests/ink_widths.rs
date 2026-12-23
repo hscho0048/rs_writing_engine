@@ -323,3 +323,36 @@ fn the_eraser_reaches_the_visible_edge_of_turning_nib_ink() {
     assert!(stroke_intersects_circle(&ink, Point::new(100.0 + half + 5.8, 180.0), 6.0), "{half}");
     assert!(!stroke_intersects_circle(&ink, Point::new(100.0 + half + 6.4, 180.0), 6.0), "{half}");
 }
+
+#[test]
+fn pencil_ink_saved_before_keeps_its_width_and_shade() {
+    let look = |tilt, new_ink| {
+        let mut style = style(&ToolType::Pencil, 3.0, 1.0);
+        style.nib_follows_tilt = new_ink;
+        let item = RenderItem::from_stroke(&stroke(ToolType::Pencil, style, &[0.5; 12], tilt), false);
+        (item.render_points[5].width, item.opacity)
+    };
+    // Widths and opacities of the pencil before its point and side were told apart.
+    for (tilt, width, opacity) in [((3.0, 0.0), 2.463, 0.96), ((24.0, 13.0), 2.614, 0.96), ((40.0, 40.0), 7.198, 0.775)] {
+        let saved = look(tilt, false);
+        assert!((saved.0 - width).abs() < 0.02 && (saved.1 - opacity).abs() < 0.01, "{tilt:?}: {saved:?}");
+    }
+    assert!(look((3.0, 0.0), true).0 < 1.8 && look((40.0, 40.0), true).1 < 0.45);
+}
+
+#[test]
+fn the_pencils_point_keeps_its_share_of_the_width_at_any_pressure_strength() {
+    for strength in [0.5, 1.0, 2.0] {
+        for width in [3.0, 12.0] {
+            let mut pencil = style(&ToolType::Pencil, width, strength);
+            pencil.nib_follows_tilt = true;
+            let drawn = |tilt_x: f32| {
+                let mut point = StrokePoint::new(0.0, 0.0, 0);
+                (point.pressure, point.tilt_x) = (0.5, tilt_x);
+                pencil.effective_width_for_point(&ToolType::Pencil, &point, None)
+            };
+            let share = drawn(2.0) / drawn(0.0);
+            assert!((share - 0.65).abs() < 0.02, "strength {strength}, width {width}: {share}");
+        }
+    }
+}

@@ -35,7 +35,8 @@ impl StrokeBuilder {
         mut style: StrokeStyle,
         created_at: u64,
     ) -> Self {
-        style.nib_follows_tilt = tool_type == ToolType::FountainPen && style.tilt_dynamics_active();
+        style.nib_follows_tilt = matches!(tool_type, ToolType::FountainPen | ToolType::Pencil)
+            && style.tilt_dynamics_active();
         Self {
             stroke_id: next_stroke_id(),
             page_id: page_id.into(),

@@ -188,7 +188,13 @@ pub(super) fn limit_width_slope(samples: &[Sample], half_widths: &[f64], base: f
 
 /// Chaikin corner-cutting, carrying width along each cut. The interpolated
 /// points have no `angle`; the two originals keep theirs.
-pub(super) fn chaikin_smooth(points: Vec<Sample>, iterations: usize) -> Vec<Sample> {
+/// `keep_corners`: a sharp turn stays where the pen made it; cutting it off would
+/// take a quarter of the step with it.
+pub(super) fn chaikin_smooth(
+    points: Vec<Sample>,
+    iterations: usize,
+    keep_corners: bool,
+) -> Vec<Sample> {
     let mut current = points;
     for _ in 0..iterations {
         if current.len() < 3 {
@@ -211,6 +217,13 @@ pub(super) fn chaikin_smooth(points: Vec<Sample>, iterations: usize) -> Vec<Samp
                 width: a.width + (b.width - a.width) * 0.75,
                 angle: None,
             });
+            if keep_corners && index < current.len() - 2 {
+                let c = current[index + 2];
+                let (ux, uy, vx, vy) = (b.x - a.x, b.y - a.y, c.x - b.x, c.y - b.y);
+                if ux * vx + uy * vy < 0.3 * js_hypot(ux, uy) * js_hypot(vx, vy) {
+                    next.push(b);
+                }
+            }
         }
         next.push(current[current.len() - 1]);
         current = next;

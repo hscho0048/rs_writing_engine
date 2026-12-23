@@ -208,8 +208,8 @@ pub struct RenderItem {
     /// original pressure strength 1; ink saved at that strength keeps its look.
     #[serde(default)]
     pub point_widths: bool,
-    /// Fountain pen: the nib is held along the lean of the pen
-    /// (`StrokeStyle::nib_follows_tilt`). Last field, so the JS decoder reads it
+    /// Fountain pen: the nib is held along the lean of the pen; pencil: its point
+    /// fills the paper's grain (`StrokeStyle::nib_follows_tilt`). Last field, so the JS decoder reads it
     /// last (one bincode bool byte).
     #[serde(default)]
     pub nib_follows_tilt: bool,

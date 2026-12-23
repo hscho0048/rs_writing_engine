@@ -9,7 +9,7 @@ use crate::tool::tool_type::ToolType;
 use super::stroke_metrics;
 use super::stroke_point::StrokePoint;
 use super::stroke_style::{tilt_orientation, StrokeStyle};
-use super::width_model::{shade_amount, PENCIL_SHADE_FADE};
+use super::width_model::{point_amount, shade_amount, PENCIL_GRIP_FADE, PENCIL_SHADE_FADE, SAVED_PENCIL_SHADE_FADE};
 
 static STROKE_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
@@ -161,10 +161,9 @@ impl Stroke {
         self.tessellation.invalidate();
     }
 
-    /// The opacity the stroke is drawn at. Pencil with tilt dynamics lays down
-    /// lighter "side of the lead" coverage: `opacity × (1 − FADE·mean_shade)`,
-    /// so a writing grip keeps its full opacity. Everything else is
-    /// `style.opacity` unchanged.
+    /// The opacity the stroke is drawn at. Pencil with tilt dynamics is darkest on
+    /// its point and lays down lighter "side of the lead" coverage, by the mean over
+    /// its points. Everything else is `style.opacity` unchanged.
     pub fn effective_opacity(&self) -> f32 {
         effective_opacity(&self.tool_type, &self.style, &self.points)
     }
@@ -173,15 +172,33 @@ impl Stroke {
         self.points.is_empty()
     }
 }
+/// How far the point of an upright pencil fills the gaps of the paper's grain, 0 to
+/// 1 (render-pencil.js `pencilGrainFill`, same 0.75).
+pub(crate) fn pencil_grain_fill(stroke: &Stroke) -> f32 {
+    if !stroke.style.nib_follows_tilt || stroke.points.is_empty() {
+        return 0.0;
+    }
+    let total: f32 = stroke.points.iter().map(|point| point_amount(point).unwrap_or(0.0)).sum();
+    0.75 * total / stroke.points.len() as f32
+}
+
 /// The body of [`Stroke::effective_opacity`], shared with the stroke builder.
 pub(crate) fn effective_opacity(tool: &ToolType, style: &StrokeStyle, points: &[StrokePoint]) -> f32 {
     if !style.tilt_dynamics_active() || !matches!(tool, ToolType::Pencil) || points.is_empty() {
         return style.opacity;
     }
-    let total: f32 = points
-        .iter()
-        .map(|point| shade_amount(tilt_orientation(point).1))
-        .sum();
-    style.opacity * (1.0 - PENCIL_SHADE_FADE * total / points.len() as f32)
+    let count = points.len() as f32;
+    let (shade, on_point): (f32, f32) = points.iter().fold((0.0, 0.0), |(shade, on_point), point| {
+        (
+            shade + shade_amount(tilt_orientation(point).1),
+            on_point + point_amount(point).unwrap_or(1.0),
+        )
+    });
+    if !style.nib_follows_tilt {
+        return style.opacity * (1.0 - SAVED_PENCIL_SHADE_FADE * shade / count);
+    }
+    style.opacity
+        * (1.0 - PENCIL_SHADE_FADE * shade / count)
+        * (1.0 - PENCIL_GRIP_FADE * (1.0 - on_point / count))
 }
 
