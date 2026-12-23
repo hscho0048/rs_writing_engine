@@ -96,10 +96,7 @@ impl WritingEngine {
                 self.turn_page(page_id, 4 - quarter_turns % 4);
                 self.render_page(page_id)
             }
-            Command::RestorePage { page_id } => {
-                self.mark_page_deleted(page_id);
-                RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
-            }
+            Command::RestorePage { page_id } => self.delete_and_show_neighbour(page_id),
             Command::AddImage { page_id, image } => {
                 self.remove_images(page_id, std::slice::from_ref(image))
             }
@@ -127,6 +124,22 @@ impl WritingEngine {
                 page_id, before, ..
             } => self.set_image(page_id, before),
         }
+    }
+
+    /// Undo/redo of a page delete: the packet names the page next to the one
+    /// that went, so the editor stays there instead of going to wherever the
+    /// pen last was.
+    fn delete_and_show_neighbour(&mut self, page_id: &str) -> RenderPacket {
+        self.mark_page_deleted(page_id);
+        let position = self
+            .current_document
+            .pages
+            .iter()
+            .position(|page| page.page_id == page_id);
+        if let Some(position) = position {
+            self.settle_current_page_at(position);
+        }
+        RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
     }
 
     fn remove_images(&mut self, page_id: &str, images: &[ImageItem]) -> RenderPacket {
@@ -318,10 +331,7 @@ impl WritingEngine {
                 self.current_page_id = page_id.clone();
                 RenderPacket::empty(page_id.clone(), self.bump_revision())
             }
-            Command::DeletePage { page_id } => {
-                self.mark_page_deleted(page_id);
-                RenderPacket::empty(self.current_page_id.clone(), self.bump_revision())
-            }
+            Command::DeletePage { page_id } => self.delete_and_show_neighbour(page_id),
             Command::RotatePage {
                 page_id,
                 quarter_turns,

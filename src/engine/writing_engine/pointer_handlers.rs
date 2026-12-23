@@ -15,6 +15,15 @@ use crate::stroke::stroke_style::StrokeStyle;
 use crate::tool::tool_type::ToolType;
 use crate::transform::coordinate_mapper::screen_to_page;
 
+/// The page on which redoing `command` puts stroke pieces back in mid-stack.
+fn split_stroke_page(command: &Command) -> Option<&str> {
+    match command {
+        Command::ReplaceStroke { page_id, .. } => Some(page_id),
+        Command::Batch { commands } => commands.iter().find_map(split_stroke_page),
+        _ => None,
+    }
+}
+
 /// The page whose z-order undoing `command` changes, if any.
 fn restored_z_order_page(command: &Command) -> Option<&str> {
     match command {
@@ -245,7 +254,7 @@ impl WritingEngine {
             InputEventType::PointerUp | InputEventType::PointerCancel | InputEventType::PointerLeave
         );
 
-        let packet = match &event.event_type {
+        let mut packet = match &event.event_type {
             // Hover produces no feedback engine-side (any hover cursor is the
             // shell's job); acknowledge with an empty packet.
             InputEventType::PointerHover => self.empty_event_packet(&event),
@@ -263,6 +272,7 @@ impl WritingEngine {
         std::mem::swap(&mut self.current_tool, &mut active.tool);
         std::mem::swap(&mut self.current_style, &mut active.style);
         if ends_stroke {
+            self.restore_cut_order(&mut packet);
             self.undo_redo_manager.end_gesture();
             self.active_stroke = None;
         } else if latched {
@@ -308,6 +318,11 @@ impl WritingEngine {
         };
         let drawing_on = self.page_being_drawn_on();
         let mut packet = self.apply_redo(&command);
+        if let Some(page_id) = split_stroke_page(&command) {
+            if self.current_document.get_page(page_id).is_some() {
+                packet = self.render_page(page_id);
+            }
+        }
         self.undo_redo_manager.push_undo(command);
         self.discard_orphaned_stroke(drawing_on, &mut packet);
         packet

@@ -145,6 +145,19 @@ impl WorkspaceEngine {
         Ok(engine.add_page(page_id, width, height))
     }
 
+    /// See `WritingEngine::add_page_viewing`.
+    pub fn add_page_viewing(
+        &mut self,
+        document_id: &str,
+        page_id: impl Into<String>,
+        width: f32,
+        height: f32,
+        viewed_page_id: Option<&str>,
+    ) -> Result<RenderPacket, WorkspaceError> {
+        let engine = self.engine_mut_or_err(document_id)?;
+        Ok(engine.add_page_viewing(page_id, width, height, viewed_page_id))
+    }
+
     pub fn render_page(
         &mut self,
         document_id: &str,

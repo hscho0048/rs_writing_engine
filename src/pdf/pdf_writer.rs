@@ -14,7 +14,7 @@ use super::annotations::{
     add_annotation_objects, add_ocr_font, annotation_refs, append_annotation_overlay,
     append_invisible_text,
 };
-use super::page_template::append_template;
+use super::page_template::{append_template, is_dark};
 use super::pdf_builder::PdfBuilder;
 use super::pdf_export_model::PdfExportOptions;
 use super::svg_path::append_svg_path;
@@ -148,6 +148,9 @@ pub fn export_document_to_pdf(
 /// Content-stream comment that separates the background/template from the ink.
 pub const INK_MARKER: &str = "% inkdesk:ink\n";
 
+/// Where the host slots an image template (only written with the background on).
+pub const TEMPLATE_MARKER: &str = "% inkdesk:template\n";
+
 fn build_page_content(
     page: &PageData,
     options: &PdfExportOptions,
@@ -157,8 +160,13 @@ fn build_page_content(
 ) -> String {
     let mut content = String::new();
 
+    // Multiply on dark paper hides the ink; the screen drops it there too.
+    let dark_paper = options.include_background && paper_colour(page, paper).is_some_and(is_dark);
+
     if options.include_background {
         append_background(&mut content, page, paper);
+        // An image template goes here: over the paper, under the ruling.
+        content.push_str(TEMPLATE_MARKER);
         if let Some(template) = &options.template {
             append_template(&mut content, page, template, paper);
         }
@@ -174,7 +182,7 @@ fn build_page_content(
         .iter()
         .partition(|stroke| matches!(stroke.tool_type, ToolType::Highlighter));
     for stroke in highlights.into_iter().chain(ink) {
-        append_stroke(&mut content, page, stroke, options, states);
+        append_stroke(&mut content, page, stroke, options, dark_paper, states);
     }
 
     if options.include_annotations {
@@ -231,6 +239,7 @@ fn append_stroke(
     page: &PageData,
     stroke: &Stroke,
     options: &PdfExportOptions,
+    dark_paper: bool,
     states: &mut BTreeSet<InkState>,
 ) {
     if stroke.points.is_empty() {
@@ -261,7 +270,8 @@ fn append_stroke(
     };
     // As on screen: colour alpha and stroke opacity multiply.
     let alpha = (colour_alpha * stroke.effective_opacity() * grain).clamp(0.0, 1.0);
-    let multiply = is_highlighter || matches!(stroke.style.blend_mode, BlendMode::Multiply);
+    let multiply =
+        !dark_paper && (is_highlighter || matches!(stroke.style.blend_mode, BlendMode::Multiply));
     let state = ((alpha * 100.0).round() as u32, multiply);
     states.insert(state);
     let graphics_state = format!("/{}", state_name(state));
@@ -465,6 +475,7 @@ mod tests {
             page,
             &pen,
             &PdfExportOptions::default(),
+            false,
             &mut BTreeSet::new(),
         );
         // A pressure stroke is a FILLED ribbon with curved join discs, not a
@@ -496,6 +507,7 @@ mod tests {
             page,
             &highlighter,
             &PdfExportOptions::default(),
+            false,
             &mut BTreeSet::new(),
         );
         // Constant width stays a stroked centreline, now smoothed with curves.

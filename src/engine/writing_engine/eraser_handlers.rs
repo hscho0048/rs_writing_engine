@@ -5,8 +5,25 @@ use crate::eraser::stroke_splitter::split_stroke_at_eraser_contacts;
 use crate::geometry::{Point, Rect};
 use crate::history::command::Command;
 use crate::input::input_event::{EraserMode, InputEvent, InputEventType};
+use crate::render::render_item::RenderItem;
+use crate::render::dirty_region::DirtyRegion;
 use crate::render::render_packet::RenderPacket;
+use crate::stroke::stroke::Stroke;
 use crate::stroke::stroke_builder::StrokeBuilder;
+use crate::tool::tool_type::ToolType;
+
+/// Most strokes a pen-up sends again to put them in order.
+const MAX_REORDERED_STROKES: usize = 64;
+
+/// Whether swapping the two would change what is seen: they overlap, differ in
+/// colour (the same colour blends the same either way) and share a layer
+/// (highlighter is drawn under all ink).
+fn order_shows(a: &Stroke, b: &Stroke) -> bool {
+    let highlight = |s: &Stroke| matches!(s.tool_type, ToolType::Highlighter) || s.style.is_highlighter;
+    highlight(a) == highlight(b)
+        && !a.style.color.eq_ignore_ascii_case(&b.style.color)
+        && a.bounding_box.intersects(&b.bounding_box)
+}
 
 impl WritingEngine {
     pub(super) fn eraser_centers_for_event(
@@ -39,6 +56,65 @@ impl WritingEngine {
                 centers
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// The pieces of a cut stroke sit where it was, but the packets of the drag
+    /// could only append them. At pen-up, name the strokes that are now in the
+    /// wrong order in `discarded_stroke_ids` and send them again, in page order
+    /// (the host drops first, then appends). Not the whole page: the native
+    /// overlay's packet is JSON, and a full page stalls the UI on every erase.
+    pub(super) fn restore_cut_order(&self, packet: &mut RenderPacket) {
+        let sent: std::collections::HashMap<&str, usize> = self
+            .undo_redo_manager
+            .gesture_pieces()
+            .enumerate()
+            .map(|(order, id)| (id, order))
+            .collect();
+        if sent.is_empty() {
+            return;
+        }
+        let Some(page) = self.current_document.get_page(&self.current_page_id) else {
+            return;
+        };
+
+        // Walking the page bottom up: the pieces and moved strokes passed so
+        // far, each with its place among the sent pieces (None once it moves).
+        let mut above: Vec<(&Stroke, Option<usize>)> = Vec::new();
+        let mut moved: Vec<&Stroke> = Vec::new();
+        for stroke in &page.strokes {
+            let order = sent.get(stroke.stroke_id.as_str()).copied();
+            // Wrong if something under `stroke` on the page is over it on screen:
+            // any piece or moved stroke, for a stroke that is not a piece.
+            let wrong = above.iter().any(|&(under, place)| {
+                order_shows(under, stroke)
+                    && order.is_none_or(|own| place.is_none_or(|place| place > own))
+            });
+            if wrong {
+                moved.push(stroke);
+                above.push((stroke, None));
+            } else if order.is_some() {
+                above.push((stroke, order));
+            }
+            // ponytail: a cap, so one lift never costs a page. Past it the
+            // overlap stays wrong until the page is loaded again.
+            if moved.len() > MAX_REORDERED_STROKES {
+                return;
+            }
+        }
+        if moved.is_empty() {
+            return;
+        }
+
+        let ids: std::collections::HashSet<&str> =
+            moved.iter().map(|stroke| stroke.stroke_id.as_str()).collect();
+        packet
+            .render_items
+            .retain(|item| !ids.contains(item.stroke_id.as_str()));
+        for stroke in moved {
+            packet.discarded_stroke_ids.push(stroke.stroke_id.clone());
+            packet.dirty_regions.push(DirtyRegion::new(stroke.bounding_box));
+            packet.render_items.push(RenderItem::from_stroke(stroke, false));
         }
     }
 

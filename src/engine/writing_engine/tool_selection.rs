@@ -55,14 +55,26 @@ impl WritingEngine {
     ///
     /// A style pushed while a stroke is in flight applies to the NEXT stroke;
     /// the one being drawn keeps what it started with (see `ActiveStroke`).
-    pub fn set_style(&mut self, mut style: StrokeStyle) {
+    pub fn set_style(&mut self, style: StrokeStyle) {
+        let style = Self::clamped_style(style);
+        self.tool_styles
+            .insert(self.current_tool.clone(), style.clone());
+        self.current_style = style;
+    }
+
+    /// Store a tool's style without switching to it. A host that opens a note
+    /// pushes the previous tool's style here, so a pen button mapped to
+    /// "previous tool" writes with it.
+    pub fn remember_tool_style(&mut self, tool_type: ToolType, style: StrokeStyle) {
+        self.tool_styles.insert(tool_type, Self::clamped_style(style));
+    }
+
+    fn clamped_style(mut style: StrokeStyle) -> StrokeStyle {
         style.width = clamp_dimension(style.width, StrokeStyle::default().width).max(0.1);
         style.opacity = clamp_ratio(style.opacity, 0.0, 1.0, 1.0);
         style.smoothing_level = clamp_ratio(style.smoothing_level, 0.0, 1.0, 0.0);
         style.pressure_sensitivity = clamp_ratio(style.pressure_sensitivity, 0.0, 3.0, 1.0);
-        self.tool_styles
-            .insert(self.current_tool.clone(), style.clone());
-        self.current_style = style;
+        style
     }
 
     /// Window after a pen lift during which a lone touch is rejected as palm.

@@ -5,6 +5,11 @@ use crate::storage::page_data::PageData;
 
 use super::pdf_writer::{paper_colour, pdf_number};
 
+/// Whether paper is dark enough for the screen's dark-page treatment.
+pub(super) fn is_dark((red, green, blue): (f32, f32, f32)) -> bool {
+    0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
+}
+
 /// Stroke colours of the ruling, as `r g b` operands. Light paper keeps the
 /// export's fixed tints; dark paper gets the screen's dark-page colours
 /// (editor-page-template.jsx) composited over it.
@@ -19,7 +24,7 @@ struct Ruling {
 
 impl Ruling {
     fn on(paper: Option<(f32, f32, f32)>) -> Self {
-        let dark = paper.filter(|(r, g, b)| 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5);
+        let dark = paper.filter(|&paper| is_dark(paper));
         let Some((r, g, b)) = dark else {
             let fixed = |value: &str| value.to_string();
             return Self {

@@ -57,6 +57,22 @@ impl WritingEngine {
         RenderPacket::full_page(page_id, &[], self.bump_revision())
     }
 
+    /// `add_page` for a host that knows which page is on screen: undo goes back
+    /// there. Scrolling moves no engine state, so `current_page_id` may still be
+    /// wherever the pen last touched.
+    pub fn add_page_viewing(
+        &mut self,
+        page_id: impl Into<String>,
+        width: f32,
+        height: f32,
+        viewed_page_id: Option<&str>,
+    ) -> RenderPacket {
+        if let Some(viewed) = viewed_page_id.filter(|id| self.current_document.get_page(id).is_some()) {
+            self.current_page_id = viewed.to_string();
+        }
+        self.add_page(page_id, width, height)
+    }
+
     /// Snapshot a just-created page into history. Must be called after the page
     /// is at its final position.
     pub(super) fn record_add_page(&mut self, page_id: &str, previous_page_id: String) {
@@ -139,7 +155,7 @@ impl WritingEngine {
 
     /// The nearest visible page before physical slot `position`, else the first
     /// visible one from it on.
-    fn settle_current_page_at(&mut self, position: usize) {
+    pub(super) fn settle_current_page_at(&mut self, position: usize) {
         let pages = &self.current_document.pages;
         let position = position.min(pages.len());
         self.current_page_id = pages[..position]
@@ -175,6 +191,12 @@ impl WritingEngine {
         if self.current_document.pages.iter().any(|page| page.page_id == page_id) {
             return None;
         }
+        // The page the user acted on, which undo goes back to.
+        let neighbour = match after_page_id {
+            None => self.current_document.pages.iter().find(|page| !page.is_deleted),
+            Some(after) => self.current_document.get_page(after),
+        }
+        .map(|page| page.page_id.clone());
         let target = match after_page_id {
             None => 0,
             Some(after) => match self.visible_index_of(after) {
@@ -186,8 +208,8 @@ impl WritingEngine {
             .pages
             .push(PageData::new(page_id.to_string(), width, height));
         self.move_page(page_id, target);
-        let previous_page_id = std::mem::replace(&mut self.current_page_id, page_id.to_string());
-        self.record_add_page(page_id, previous_page_id);
+        let current = std::mem::replace(&mut self.current_page_id, page_id.to_string());
+        self.record_add_page(page_id, neighbour.unwrap_or(current));
         Some(RenderPacket::full_page(page_id.to_string(), &[], self.bump_revision()))
     }
 
@@ -205,7 +227,7 @@ impl WritingEngine {
         }
         self.current_document.pages.push(copy);
         self.move_page(new_page_id, source_index + 1);
-        self.record_add_page(new_page_id, self.current_page_id.clone());
+        self.record_add_page(new_page_id, source_page_id.to_string());
         // set_current_page selects the copy and returns its full-page packet.
         Some(self.set_current_page(new_page_id))
     }

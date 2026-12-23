@@ -613,3 +613,154 @@ fn pdf_draws_highlights_under_ink_written_before_them() {
     let normal = ink.find("/GSNormal gs").expect("the pen stroke");
     assert!(multiply < normal, "highlight at {multiply}, ink at {normal}");
 }
+
+#[test]
+fn bo105_undo_returns_to_a_page_that_was_only_scrolled_to() {
+    let mut engine = engine();
+    for page in ["p2", "p3", "p4"] {
+        engine.add_page(page, 1080.0, 1920.0);
+    }
+    engine.set_current_page("page_001");
+
+    engine.add_page_viewing("appended", 1080.0, 1920.0, Some("p3"));
+    assert_eq!(current_page_after_undo(&mut engine), "p3");
+    engine.set_current_page("page_001");
+    engine.insert_page_after(Some("p3"), "inserted", 1080.0, 1920.0);
+    assert_eq!(current_page_after_undo(&mut engine), "p3");
+    engine.set_current_page("page_001");
+    engine.duplicate_page("p3", "copy").unwrap();
+    assert_eq!(current_page_after_undo(&mut engine), "p3");
+
+    // Redoing a delete shows the page next to the deleted one.
+    engine.set_current_page("page_001");
+    engine.soft_delete_pages(&["p3".to_string()]);
+    engine.undo();
+    assert_eq!(engine.redo().page_id, "p2");
+}
+
+#[test]
+fn bo106_a_reopened_note_is_given_the_previous_tools_style() {
+    let mut engine = engine();
+    let mut red = WritingEngine::default_style_for_tool(&ToolType::Ballpoint);
+    red.color = "#ff0000".to_string();
+    engine.set_tool(ToolType::Highlighter);
+    engine.remember_tool_style(ToolType::Ballpoint, red);
+    assert_eq!(engine.current_tool(), &ToolType::Highlighter);
+
+    for (kind, x) in [(Down, 100.0), (Up, 300.0)] {
+        let mut e = event(kind, x, 100.0, 1);
+        e.temporary_tool_type = Some(ToolType::Ballpoint);
+        engine.handle_pointer_event(e);
+    }
+    assert_eq!(engine.document().pages[0].strokes[0].style.color, "#ff0000");
+}
+
+#[test]
+fn nat142_partial_erase_and_its_redo_send_the_page_in_its_real_order() {
+    let mut engine = engine();
+    let blue = draw(&mut engine, 100.0, 400.0, 100.0);
+    let red = draw(&mut engine, 100.0, 400.0, 300.0);
+    engine.set_tool(ToolType::Eraser);
+    let send = |engine: &mut WritingEngine, kind, y| {
+        let mut e = event(kind, 250.0, y, 100);
+        e.eraser_mode = writing_engine::EraserMode::Partial;
+        engine.handle_pointer_event(e)
+    };
+    send(&mut engine, Down, 80.0);
+    send(&mut engine, Move, 120.0);
+    let order = |packet: &writing_engine::RenderPacket| -> Vec<String> {
+        packet.render_items.iter().map(|item| item.stroke_id.clone()).collect()
+    };
+    send(&mut engine, Up, 120.0);
+    let pieces = ids(&engine);
+    assert_eq!(pieces.len(), 3);
+    assert_eq!(pieces[2], red);
+
+    engine.undo();
+    assert_eq!(ids(&engine), [blue, red]);
+    let redone = engine.redo();
+    assert!(redone.full_redraw);
+    assert_eq!(order(&redone), pieces);
+}
+
+#[test]
+fn bo59_bo112_highlighter_and_pencil_stay_visible_on_dark_paper() {
+    let export = |paper: &str, include_background| {
+        let mut engine = engine();
+        engine.document_mut().pages[0].template_options =
+            Some(serde_json::json!({ "backgroundColor": paper }));
+        for (tool, y) in [(ToolType::Highlighter, 100.0), (ToolType::Pencil, 200.0)] {
+            engine.set_tool(tool);
+            draw(&mut engine, 100.0, 400.0, y);
+        }
+        let options = PdfExportOptions { include_background, ..Default::default() };
+        String::from_utf8_lossy(&engine.export_pdf(options).unwrap()).into_owned()
+    };
+    let multiplies = |pdf: &str| {
+        pdf.lines().any(|line| line.starts_with("/GSm") && line.ends_with(" gs"))
+    };
+
+    let dark = export("#111111", true);
+    assert!(!dark.lines().any(|line| line.ends_with(" gs")
+        && (line.starts_with("/GSm") || line.starts_with("/GSHighlight"))));
+    assert!(dark.contains("% inkdesk:template"));
+    // White paper, and no paper at all, keep multiply.
+    for pdf in [export("#ffffff", true), export("#111111", false)] {
+        assert!(multiplies(&pdf));
+    }
+}
+
+#[test]
+fn engine1_erase_lift_restores_order_without_sending_the_page() {
+    let mut engine = engine();
+    let pen = |engine: &mut WritingEngine, color: &str, from: (f32, f32), to: (f32, f32)| {
+        engine.set_tool(ToolType::Pen);
+        let mut style = WritingEngine::default_style_for_tool(&ToolType::Pen);
+        style.color = color.to_string();
+        engine.set_style(style);
+        engine.handle_pointer_event(event(Down, from.0, from.1, 1));
+        engine.handle_pointer_event(event(Move, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0, 2));
+        let packet = engine.handle_pointer_event(event(Up, to.0, to.1, 3));
+        packet.render_items[0].stroke_id.clone()
+    };
+    pen(&mut engine, "#0000ff", (100.0, 100.0), (400.0, 100.0));
+    let red = pen(&mut engine, "#ff0000", (350.0, 60.0), (350.0, 220.0));
+    // Over the red one only: it has to move with it.
+    let on_red = pen(&mut engine, "#000000", (320.0, 200.0), (380.0, 200.0));
+    for row in 0..100 {
+        let y = 400.0 + row as f32 * 10.0;
+        pen(&mut engine, "#000000", (100.0, y), (400.0, y));
+    }
+
+    // What a host does with a packet: drop, then add or update in place.
+    let mut shown = ids(&engine);
+    let mut apply = |packet: &writing_engine::RenderPacket| {
+        assert!(!packet.full_redraw);
+        for id in packet.deleted_stroke_ids.iter().chain(&packet.discarded_stroke_ids) {
+            shown.retain(|shown| shown != id);
+        }
+        for item in &packet.render_items {
+            if !shown.contains(&item.stroke_id) {
+                shown.push(item.stroke_id.clone());
+            }
+        }
+    };
+    engine.set_tool(ToolType::Eraser);
+    let mut up = None;
+    for (kind, y) in [(Down, 80.0), (Move, 120.0), (Up, 120.0)] {
+        let mut e = event(kind, 200.0, y, 100);
+        e.eraser_mode = writing_engine::EraserMode::Partial;
+        let packet = engine.handle_pointer_event(e);
+        apply(&packet);
+        up = Some(packet);
+    }
+    let up = up.unwrap();
+    assert_eq!(up.discarded_stroke_ids, [red.clone(), on_red.clone()]);
+    assert_eq!(up.render_items.len(), 2, "not the whole page");
+
+    let page = ids(&engine);
+    let place = |id: &String| shown.iter().position(|shown| shown == id).unwrap();
+    let right_piece = &page[1];
+    assert!(place(right_piece) < place(&red));
+    assert!(place(&red) < place(&on_red));
+}

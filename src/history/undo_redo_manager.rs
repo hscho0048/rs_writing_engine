@@ -58,6 +58,20 @@ impl UndoRedoManager {
         self.extending = true;
     }
 
+    /// The ids of the pieces the gesture in progress has cut, in the order
+    /// they were sent to the host.
+    pub(crate) fn gesture_pieces(&self) -> impl Iterator<Item = &str> {
+        let commands = match self.undo_stack.last() {
+            Some(Command::Batch { commands }) if self.extending => commands.as_slice(),
+            _ => &[],
+        };
+        commands.iter().flat_map(|command| match command {
+            Command::ReplaceStroke { replacements, .. } => replacements.as_slice(),
+            _ => &[],
+        })
+        .map(|stroke| stroke.stroke_id.as_str())
+    }
+
     pub(crate) fn end_gesture(&mut self) {
         self.extending = false;
         self.transform_at = None;
