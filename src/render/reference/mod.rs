@@ -54,7 +54,8 @@ use tiny_skia::{
 };
 
 use crate::render::ink_path::{
-    fountain_ribbon_path, points_to_path, stroke_has_width_variation, variable_width_ribbon,
+    fountain_ribbon_path, pen_needs_ribbon, points_to_path, stroke_has_width_variation,
+    variable_width_ribbon,
     InkPoint,
 };
 use crate::render::render_item::RenderItem;
@@ -195,7 +196,7 @@ fn draw_ballpoint(
 ) {
     let filled = match item.path_d.as_deref() {
         Some(_) => item.path_fill,
-        None => stroke_has_width_variation(points),
+        None => pen_needs_ribbon(points, f64::from(ink.width)),
     };
     if !filled {
         stroke_centreline(

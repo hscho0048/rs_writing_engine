@@ -232,6 +232,20 @@ pub fn stroke_has_width_variation(points: &[InkPoint]) -> bool {
     max - min > 0.35_f64.max(max * 0.06)
 }
 
+/// Below this share of its own width a pen stroke is drawn from its points even
+/// when they barely vary: the single-path renderer draws at the full width, so a
+/// lightly pressed stroke came out thicker than a firmer one. The pen curve at
+/// strength 1 never gets this low (0.68 + 0.05^0.72 * 0.40, times 0.975 for
+/// speed = 0.708), so strokes saved at the default strength keep their look.
+/// Mirrored by render-ribbon.js `penNeedsRibbon`.
+const LIGHT_PEN_RATIO: f64 = 0.7;
+
+/// Whether a pen or ballpoint stroke is drawn as a variable-width ribbon.
+pub fn pen_needs_ribbon(points: &[InkPoint], base: f64) -> bool {
+    stroke_has_width_variation(points)
+        || (points.len() >= 2 && points.iter().all(|point| point.width < base * LIGHT_PEN_RATIO))
+}
+
 fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String, String)> {
     let count = samples.len();
 
@@ -455,7 +469,11 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
         // `RenderItem::blend_mode` and `grain_seed`. Constant-width pencil falls
         // back to the stroked centreline for the same reason pen does.
         ToolType::Pen | ToolType::Ballpoint | ToolType::Pencil => {
-            if !stroke_has_width_variation(&points) {
+            let ribbon = match tool {
+                ToolType::Pencil => stroke_has_width_variation(&points),
+                _ => pen_needs_ribbon(&points, base),
+            };
+            if !ribbon {
                 return stroked(&points);
             }
             match variable_width_ribbon(&points, base) {
@@ -495,6 +513,15 @@ mod tests {
         assert!(stroke_has_width_variation(&[point(0.0, 0.0, 1.0), point(1.0, 0.0, 5.0)]));
         // Below max(0.35, max*0.06): 2.3 - 2.0 = 0.3.
         assert!(!stroke_has_width_variation(&[point(0.0, 0.0, 2.0), point(1.0, 0.0, 2.3)]));
+    }
+
+    #[test]
+    fn a_steady_light_pen_stroke_is_drawn_at_its_own_width() {
+        let steady = |width| [point(0.0, 0.0, width), point(9.0, 0.0, width)];
+        assert!(pen_needs_ribbon(&steady(1.2), 2.0));
+        assert!(!pen_needs_ribbon(&steady(1.42), 2.0)); // the lightest at strength 1
+        assert!(!pen_needs_ribbon(&steady(2.0), 2.0));
+        assert!(!pen_needs_ribbon(&steady(1.2)[..1], 2.0));
     }
 
     // An infinite coordinate makes `segment_end` infinite, and no finite number
