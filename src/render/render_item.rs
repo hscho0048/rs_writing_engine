@@ -31,7 +31,7 @@ pub struct RenderPoint {
 /// Tessellation runs every point through `effective_width_for_point` (a `powf`
 /// per point), so a full-page render that re-tessellated every committed stroke
 /// each frame was the #9b hot spot; path construction (v2-2a) is heavier still —
-/// resample, Chaikin, taper, then a formatted SVG string. Both are filled lazily
+/// resample, Chaikin, width limiting, then a formatted SVG string. Both are filled lazily
 /// on first use and dropped whenever the stroke's geometry/width changes
 /// (`Stroke::refresh_metrics`). Derived data: excluded from equality and never
 /// serialized (the field on `Stroke` is `#[serde(skip)]`).

@@ -2,6 +2,9 @@
 //! widths, a pencil laid down at its shading width, and a fountain pen the same
 //! after its page is turned.
 
+use writing_engine::eraser::hit_test::stroke_intersects_circle;
+use writing_engine::eraser::stroke_splitter::split_stroke_at_eraser_contacts;
+use writing_engine::geometry::Point;
 use writing_engine::render::render_item::RenderItem;
 use writing_engine::storage::page_data::PageData;
 use writing_engine::stroke::stroke::Stroke;
@@ -171,5 +174,63 @@ fn the_fountain_pen_widths_the_preview_mirrors() {
         pen.effective_width_for_point(&ToolType::FountainPen, &point, Some(direction))
     };
     let (across, down) = (width(0.0), width(std::f32::consts::FRAC_PI_2));
-    assert!((across - 3.048).abs() < 0.01 && (down - 6.659).abs() < 0.01, "{across} {down}");
+    assert!((across - 3.241).abs() < 0.01 && (down - 7.080).abs() < 0.01, "{across} {down}");
+}
+
+#[test]
+fn laying_the_pen_down_broadens_pencil_and_fountain_pen_but_a_writing_grip_does_not() {
+    // Tilts recorded on the device: writing, steep writing, laid down.
+    let drawn = |tool: &ToolType, width, tilt| {
+        drawn_width(&stroke(tool.clone(), style(tool, width, 1.0), &[0.5; 12], tilt))
+    };
+    let pencil = |tilt| drawn(&ToolType::Pencil, 3.0, tilt);
+    let (writing, steep, laid_down) = (pencil((23.0, 1.0)), pencil((35.0, 20.0)), pencil((40.0, 40.0)));
+    assert!((steep / writing - 1.0).abs() < 0.1, "{writing} {steep}");
+    assert!(laid_down > steep * 2.0, "{steep} {laid_down}");
+    // One lean direction, so the nib effect is the same.
+    let fountain = |tilt| drawn(&ToolType::FountainPen, 5.0, tilt);
+    let (writing, laid_down) = (fountain((21.0, 21.0)), fountain((40.0, 40.0)));
+    assert!(laid_down > writing * 1.5, "{writing} {laid_down}");
+}
+
+#[test]
+fn a_pen_stroke_has_no_thin_neck_where_it_lands_and_lifts() {
+    // Pressures of a real stroke: up from 0.17 and down from 0.44 to 0.22 within
+    // less than the pen's width.
+    let mut pressures = vec![0.17, 0.35, 0.5];
+    pressures.extend([0.58; 14]);
+    pressures.extend([0.5, 0.44, 0.22]);
+    let mut pen = stroke(ToolType::Ballpoint, style(&ToolType::Ballpoint, 4.0, 2.0), &pressures, (0.0, 0.0));
+    for (i, point) in pen.points.iter_mut().enumerate() {
+        point.x = 100.0 + 1.2 * i as f32;
+    }
+    pen.refresh_metrics();
+    let path = RenderItem::from_stroke(&pen, false).path_joins.expect("a ribbon").to_string();
+    // Every join disc starts "Mx,y" at its right edge and names its radius: "Ar,r".
+    let radii: Vec<f64> = path
+        .split('A')
+        .skip(1)
+        .map(|arc| arc.split([',', ' ']).next().unwrap().parse().unwrap())
+        .collect();
+    let widest = radii.iter().copied().fold(0.0, f64::max);
+    let thinnest = radii.iter().copied().fold(f64::MAX, f64::min);
+    assert!(thinnest > widest * 0.8, "{thinnest} {widest}");
+}
+
+#[test]
+fn an_eraser_drawn_across_a_shading_pencil_leaves_a_gap() {
+    let pencil = stroke(ToolType::Pencil, style(&ToolType::Pencil, 10.0, 1.0), &[0.5; 40], (40.0, 40.0));
+    let half = drawn_width(&pencil) * 0.5;
+    assert!(half > 10.0, "{half}");
+    let radius = 6.0;
+    let edge = Point::new(200.0, 100.0 + half + radius - 0.5);
+    assert!(stroke_intersects_circle(&pencil, edge, radius), "it touches the visible edge");
+    let beyond = Point::new(200.0, 100.0 + half + radius + 0.5);
+    assert!(!stroke_intersects_circle(&pencil, beyond, radius));
+
+    let pieces = split_stroke_at_eraser_contacts(&pencil, &[Point::new(200.0, 100.0)], radius).unwrap();
+    assert_eq!(pieces.len(), 2);
+    // Each piece ends in a round cap as wide as the ink.
+    let gap = pieces[1].points[0].x - pieces[0].points.last().unwrap().x - 2.0 * half;
+    assert!((gap - 2.0 * radius).abs() < 0.5, "{gap}");
 }

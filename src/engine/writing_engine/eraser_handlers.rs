@@ -159,9 +159,8 @@ impl WritingEngine {
 
         for index in hit_indices {
             let original = &page.strokes[index];
-            let erase_radius = eraser.radius + original.style.width * 0.5;
             let Some(replacements) =
-                split_stroke_at_eraser_contacts(original, &eraser_centers, erase_radius)
+                split_stroke_at_eraser_contacts(original, &eraser_centers, eraser.radius)
             else {
                 continue;
             };

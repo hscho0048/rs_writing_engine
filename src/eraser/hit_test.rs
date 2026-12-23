@@ -1,5 +1,24 @@
 use crate::geometry::Point;
+use crate::render::render_item::RenderItem;
 use crate::stroke::stroke::Stroke;
+use crate::tool::tool_type::ToolType;
+
+/// Half the drawn width of each segment (points `i` and `i + 1`), for an eraser
+/// to reach the visible edge. The style width, but a pencil or fountain pen laid
+/// down draws up to three times that.
+pub(super) fn segment_half_widths(stroke: &Stroke) -> impl Fn(usize) -> f32 {
+    let base = stroke.style.width * 0.5;
+    let drawn = (stroke.style.tilt_dynamics_active()
+        && matches!(stroke.tool_type, ToolType::Pencil | ToolType::FountainPen))
+    .then(|| stroke.tessellation.get_or_fill(|| RenderItem::tessellate(stroke, &stroke.points)));
+    move |index| {
+        let Some(points) = &drawn else { return base };
+        [index, index + 1]
+            .into_iter()
+            .filter_map(|index| points.get(index))
+            .fold(base, |half, point| half.max(point.width * 0.5))
+    }
+}
 
 pub fn stroke_intersects_circle(stroke: &Stroke, center: Point, radius: f32) -> bool {
     // Typed text is one anchor point under a box of glyphs; its style width is a
@@ -20,18 +39,19 @@ pub fn stroke_intersects_circle(stroke: &Stroke, center: Point, radius: f32) -> 
         return false;
     }
 
+    let half_width = segment_half_widths(stroke);
     // For multi-point strokes every point is a segment endpoint and
     // segment_distance_to_point clamps to the endpoints, so the segment pass alone
     // covers all points — the separate O(points) scan is only needed for a lone point.
     match stroke.points.as_slice() {
         [] => false,
-        [only] => Point::new(only.x, only.y).distance_to(center) <= effective_radius,
-        _ => stroke.points.windows(2).any(|pair| {
+        [only] => Point::new(only.x, only.y).distance_to(center) <= radius + half_width(0),
+        _ => stroke.points.windows(2).enumerate().any(|(index, pair)| {
             segment_distance_to_point(
                 Point::new(pair[0].x, pair[0].y),
                 Point::new(pair[1].x, pair[1].y),
                 center,
-            ) <= effective_radius
+            ) <= radius + half_width(index)
         }),
     }
 }

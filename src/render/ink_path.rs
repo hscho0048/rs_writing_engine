@@ -2,7 +2,7 @@
 //!
 //! v2-2a. Until now the engine emitted `render_points` (a centreline plus a
 //! per-point width) and the frontend turned that into geometry — resampling,
-//! Chaikin smoothing, width low-passing, tapering and quad-union ribbon building
+//! Chaikin smoothing, width low-passing and slope limiting, and quad-union ribbon building
 //! all lived in `screens/render/render-strokes.js` (since split; the builders are in `render-ribbon.js`). That split meant the engine
 //! could not say what a stroke looks like, only where it went, so every host
 //! embedding it had to reimplement the same 400 lines to get the same ink.
@@ -32,8 +32,8 @@ use crate::tool::tool_type::ToolType;
 
 use super::js_number::{js_hypot, js_number_to_string, round2};
 use super::ink_samples::{
-    chaikin_smooth, collect_stroke_samples, path_length, reach_end, ribbon_spacing,
-    smooth_values, smooth_width_series, Sample,
+    chaikin_smooth, collect_stroke_samples, limit_width_slope, path_length, reach_end,
+    ribbon_spacing, smooth_values, smooth_width_series, Sample,
 };
 
 /// Nib direction for the fountain pen, `-PI / 4.8` (render-ribbon.js
@@ -81,10 +81,6 @@ impl From<&RenderPoint> for InkPoint {
 pub struct Ribbon {
     pub d: String,
     pub joins: String,
-}
-
-fn clamp(value: f64, min: f64, max: f64) -> f64 {
-    min.max(max.min(value))
 }
 
 fn coord(value: f64) -> String {
@@ -354,8 +350,8 @@ fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String,
 }
 
 /// Variable-width round stroke as a filled ribbon: resample, Chaikin-smooth,
-/// low-pass the widths, taper the ends, then emit the quad union plus its join
-/// discs. `None` when the stroke is too short to form a ribbon.
+/// low-pass the widths and limit how fast they fall at the ends, then emit the
+/// quad union plus its join discs. `None` when the stroke is too short to form a ribbon.
 pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> {
     if points.len() < 2 {
         return None;
@@ -368,8 +364,6 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> 
     }
     reach_end(&mut samples, points[points.len() - 1], spacing);
     let samples = chaikin_smooth(samples, 2);
-    let count = samples.len();
-
     let mut half_widths = smooth_width_series(
         samples
             .iter()
@@ -378,57 +372,7 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> 
         3,
     );
 
-    // End taper over a short arc-length run so a stroke ends in a tip, not a blob.
-    let mut cumulative = vec![0.0_f64; count];
-    for index in 1..count {
-        cumulative[index] = cumulative[index - 1]
-            + js_hypot(
-                samples[index].x - samples[index - 1].x,
-                samples[index].y - samples[index - 1].y,
-            );
-    }
-    let total = if cumulative[count - 1] == 0.0 {
-        1.0
-    } else {
-        cumulative[count - 1]
-    };
-    // A wide nib shrinking to a fine point looks wrong, so thick pens keep more
-    // of their width at the tip.
-    let tip_ratio = 0.85_f64.min(0.5 + base * 0.03);
-    let taper_len = (base * 0.9).min(total * 0.45);
-    // Per-end strength from the captured ending width: an end still carrying ~the
-    // full base half-width is a deliberate hard stop, and thinning it would steal
-    // ink the writer pressed for.
-    let base_half = 0.05_f64.max(base * 0.5);
-    let taper_strength_at = |half: f64| clamp((1.0 - half / base_half) / 0.3, 0.0, 1.0);
-    let start_strength = taper_strength_at(half_widths[0]);
-    let end_strength = taper_strength_at(half_widths[count - 1]);
-    if taper_len > 0.0 && (start_strength > 0.0 || end_strength > 0.0) {
-        half_widths = half_widths
-            .iter()
-            .enumerate()
-            .map(|(index, half)| {
-                let from_start = cumulative[index];
-                let from_end = total - cumulative[index];
-                let edge = from_start.min(from_end);
-                if edge >= taper_len {
-                    return *half;
-                }
-                let strength = if from_start <= from_end {
-                    start_strength
-                } else {
-                    end_strength
-                };
-                if strength <= 0.0 {
-                    return *half;
-                }
-                let t = edge / taper_len;
-                let eased = t * t * (3.0 - 2.0 * t); // smoothstep
-                let tip = 0.3_f64.max(half * tip_ratio);
-                half + ((tip + (half - tip) * eased) - half) * strength
-            })
-            .collect();
-    }
+    half_widths = smooth_width_series(limit_width_slope(&samples, &half_widths, base), 3);
 
     let (d, joins) = ribbon_paths_from(&samples, &half_widths)?;
     Some(Ribbon { d, joins })

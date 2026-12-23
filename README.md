@@ -11,7 +11,7 @@ without reimplementing any of the hard parts.
 `RenderPacket` comes out, carrying the strokes that changed, the regions that
 went dirty, and — for committed ink — the SVG path data to draw. Building that
 path is the part hosts used to duplicate: arc-length resampling, Chaikin
-smoothing, a low-pass over the per-point widths, end tapering, and a union of
+smoothing, a low-pass over the per-point widths, end width limiting, and a union of
 per-segment quads with round join discs. It lives in `render::ink_path`, and it
 is gated byte-for-byte against the reference implementation
 (`tests/ink_path_parity.rs`), because two implementations of "what ink looks

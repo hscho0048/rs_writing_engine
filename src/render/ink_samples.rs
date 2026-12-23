@@ -148,6 +148,44 @@ pub(super) fn smooth_width_series(values: Vec<f64>, passes: usize) -> Vec<f64> {
     out
 }
 
+/// How much of its width a stroke may lose per unit of length (render-ribbon.js
+/// `limitWidthSlope`, which says why).
+const MAX_WIDTH_SLOPE: f64 = 0.1;
+/// ...within this many widths of either end.
+const END_WIDTHS: f64 = 4.0;
+
+/// Widen the half widths near both ends where they fall faster than
+/// [`MAX_WIDTH_SLOPE`].
+pub(super) fn limit_width_slope(samples: &[Sample], half_widths: &[f64], base: f64) -> Vec<f64> {
+    let mut out = half_widths.to_vec();
+    let step = |index: usize| {
+        js_hypot(
+            samples[index].x - samples[index - 1].x,
+            samples[index].y - samples[index - 1].y,
+        )
+    };
+    let last = out.len().saturating_sub(1);
+    let mut from = last;
+    let mut left = base * END_WIDTHS;
+    while from > 0 && left > 0.0 {
+        left -= step(from);
+        from -= 1;
+    }
+    let mut to = 0;
+    let mut left = base * END_WIDTHS;
+    while to < last && left > 0.0 {
+        left -= step(to + 1);
+        to += 1;
+    }
+    for index in from + 1..=last {
+        out[index] = out[index].max(out[index - 1] - step(index) * MAX_WIDTH_SLOPE * 0.5);
+    }
+    for index in (1..=to).rev() {
+        out[index - 1] = out[index - 1].max(out[index] - step(index) * MAX_WIDTH_SLOPE * 0.5);
+    }
+    out
+}
+
 /// Chaikin corner-cutting, carrying width along each cut. The interpolated
 /// points have no `angle`; the two originals keep theirs.
 pub(super) fn chaikin_smooth(points: Vec<Sample>, iterations: usize) -> Vec<Sample> {

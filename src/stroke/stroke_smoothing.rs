@@ -34,6 +34,9 @@ pub(crate) fn smoothed_point(
     smoothed.x = slice.iter().map(|p| p.x).sum::<f32>() / slice.len() as f32;
     smoothed.y = slice.iter().map(|p| p.y).sum::<f32>() / slice.len() as f32;
     smoothed.pressure = slice.iter().map(|p| p.pressure).sum::<f32>() / slice.len() as f32;
+    // The pen reports tilt in whole degrees, late and in steps.
+    smoothed.tilt_x = slice.iter().map(|p| p.tilt_x).sum::<f32>() / slice.len() as f32;
+    smoothed.tilt_y = slice.iter().map(|p| p.tilt_y).sum::<f32>() / slice.len() as f32;
     smoothed
 }
 

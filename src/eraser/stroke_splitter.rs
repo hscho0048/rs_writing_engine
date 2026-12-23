@@ -4,8 +4,9 @@ use crate::stroke::stroke::Stroke;
 use crate::stroke::stroke_metrics::polyline_length;
 use crate::stroke::stroke_point::StrokePoint;
 
-use super::hit_test::{point_hits_eraser, stroke_intersects_circle};
+use super::hit_test::{point_hits_eraser, segment_half_widths, stroke_intersects_circle};
 
+/// `radius` is the eraser's own; the ink's half width is added here.
 pub fn split_stroke_at_eraser_contacts(
     stroke: &Stroke,
     centers: &[Point],
@@ -19,16 +20,16 @@ pub fn split_stroke_at_eraser_contacts(
     }
 
     if stroke.text_extent().is_some() {
-        // Text is erased whole. `radius` arrives padded by half the style
-        // width, which for text is the font size.
-        let radius = radius - stroke.style.width * 0.5;
+        // Text is erased whole.
         return centers
             .iter()
             .any(|center| stroke_intersects_circle(stroke, *center, radius))
             .then(Vec::new);
     }
 
+    let half_width = segment_half_widths(stroke);
     if stroke.points.len() == 1 {
+        let radius = radius + half_width(0);
         let point = Point::new(stroke.points[0].x, stroke.points[0].y);
         return centers
             .iter()
@@ -40,7 +41,8 @@ pub fn split_stroke_at_eraser_contacts(
     let mut current = Vec::new();
     let mut removed_any = false;
 
-    for pair in stroke.points.windows(2) {
+    for (index, pair) in stroke.points.windows(2).enumerate() {
+        let radius = radius + half_width(index);
         let start = &pair[0];
         let end = &pair[1];
         let mut cuts = vec![0.0];

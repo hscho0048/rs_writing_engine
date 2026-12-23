@@ -17,20 +17,29 @@ pub fn tilt_orientation(point: &StrokePoint) -> (f32, f32) {
     (ty.atan2(tx), flat)
 }
 
-/// `flat` where pencil shading starts and where it is full. A curve from upright
-/// spent its range on plain writing and left too little for a pen laid down to
-/// shade. Measured on device (2026-10-07): writing reads flat ≤ 0.30
-/// (tilt ≈ 19–24°/10–13°), the pen laid down to shade 0.51–0.59 (35–44°/37–43°).
+/// `flat` where pencil shading starts and where it is full. Measured on device:
+/// writing reads flat 0.21-0.43 (2026-12-23), the pen laid down to shade
+/// 0.51-0.59 (2026-10-07), so shading is well on its way there and starts where
+/// writing ends. The stored tilt is averaged (stroke_smoothing.rs), which
+/// keeps small changes of grip from flicking it on and off.
 /// ponytail: tuned to one hand; per-user setting if another writer's
 /// handwriting starts shading or their shading never peaks.
-/// The ramp is deliberately long (0.33 → 0.7): a short one flipped shading on
-/// and off with small changes of grip.
-const SHADE_START: f32 = 0.33;
-const SHADE_FULL: f32 = 0.7;
-/// Pencil width at full shade, as a multiple of its tilt-free width, and the
-/// width cap (× base) that leaves room for it.
-const PENCIL_SHADE_WIDEN: f32 = 1.0;
-const PENCIL_SHADE_MAX_RATIO: f32 = 2.4;
+const SHADE_START: f32 = 0.42;
+const SHADE_FULL: f32 = 0.56;
+/// Pencil width at full shade is its tilt-free width × (1 + this), and the width
+/// cap (× base) leaves room for it.
+const PENCIL_SHADE_WIDEN: f32 = 1.6;
+const PENCIL_SHADE_MAX_RATIO: f32 = 3.2;
+/// How far the fountain pen widens with the lean of the pen (at 90 degrees).
+const FOUNTAIN_TILT_BOOST: f32 = 0.6;
+/// Laid down past the writing grip, the fountain pen lays a broader line, as the
+/// pencil does: × (1 + this) at full shade, with a cap (× base) that has room.
+const FOUNTAIN_SHADE_WIDEN: f32 = 0.8;
+const FOUNTAIN_SHADE_MAX_RATIO: f32 = 2.4;
+/// The nib effect starts at the first `flat` (below it the azimuth is noise) and is
+/// full from the second, so tipping the pen up fades it out instead of cutting it.
+const NIB_START: f32 = 0.05;
+const NIB_FULL: f32 = 0.25;
 /// Fountain pen width cap (× base).
 const FOUNTAIN_MAX_RATIO: f32 = 1.72;
 /// How much a fully shaded pencil stroke lightens. Kept small on purpose: the
@@ -61,7 +70,7 @@ impl StrokeStyle {
         }
         let max_ratio = match tool_type {
             ToolType::Pencil => PENCIL_SHADE_MAX_RATIO,
-            ToolType::FountainPen => FOUNTAIN_MAX_RATIO,
+            ToolType::FountainPen => FOUNTAIN_SHADE_MAX_RATIO,
             _ => return self.width * 0.8,
         };
         let high = 1.0 + self.pressure_sensitivity.clamp(0.0, 3.0) * (max_ratio - 1.0);
@@ -123,7 +132,7 @@ impl StrokeStyle {
             ToolType::FountainPen => {
                 let pressure_factor = curve(0.26, 1.12, 0.70);
                 (
-                    pressure_factor * (1.0 + tilt * 0.38) * (1.0 - speed_norm * 0.12),
+                    pressure_factor * (1.0 + tilt * FOUNTAIN_TILT_BOOST) * (1.0 - speed_norm * 0.12),
                     0.24,
                     FOUNTAIN_MAX_RATIO,
                 )
@@ -151,9 +160,13 @@ impl StrokeStyle {
                     max_ratio = PENCIL_SHADE_MAX_RATIO;
                 }
                 // Nib angle: widest when the stroke runs across the azimuth.
-                ToolType::FountainPen if flat >= 0.05 => {
+                ToolType::FountainPen => {
+                    factor *= 1.0 + FOUNTAIN_SHADE_WIDEN * shade_amount(flat);
+                    max_ratio = FOUNTAIN_SHADE_MAX_RATIO;
                     if let Some(direction) = direction {
-                        factor *= 0.55 + 0.7 * (direction - azimuth).sin().abs();
+                        let amount = ((flat - NIB_START) / (NIB_FULL - NIB_START)).clamp(0.0, 1.0);
+                        let nib = 0.55 + 0.7 * (direction - azimuth).sin().abs();
+                        factor *= 1.0 + (nib - 1.0) * amount;
                     }
                 }
                 _ => {}
@@ -332,10 +345,10 @@ mod tests {
         };
         assert_eq!(width(0.1, 0.0, 0.0), style.width, "upright = exactly base");
         assert_eq!(width(0.1, 40.0, 0.0).to_bits(), width(0.9, 40.0, 2000.0).to_bits());
-        // 1.8857× base: the same number editor-prediction.selfcheck.cjs pins for
+        // 2.9504× base: the same number editor-prediction.selfcheck.cjs pins for
         // the wet-preview mirror, so the two cannot drift apart.
         let ratio = width(0.5, 40.0, 0.0) / style.width;
-        assert!((ratio - 1.8857).abs() < 1e-3, "{ratio}");
+        assert!((ratio - 2.9504).abs() < 1e-3, "{ratio}");
         // Fountain upright: the neutral 1.0, not the full-pressure 1.38x.
         let tool = ToolType::FountainPen;
         let upright = pressure_off(&tool).effective_width_for_point(&tool, &tilted(0.2, 0.0, 0.0), None);
@@ -409,7 +422,7 @@ mod tests {
     fn fountain_across_the_nib_is_wider_than_along_it() {
         let tool = ToolType::FountainPen;
         let style = dynamic(&tool, true);
-        let point = tilted(0.5, 45.0, 0.0); // azimuth 0
+        let point = tilted(0.5, 30.0, 0.0); // azimuth 0, a writing grip
         let along = style.effective_width_for_point(&tool, &point, Some(0.0));
         let across =
             style.effective_width_for_point(&tool, &point, Some(std::f32::consts::FRAC_PI_2));
@@ -422,7 +435,7 @@ mod tests {
     #[test]
     fn dynamic_widths_stay_within_the_clamps() {
         for (tool, low, high) in [
-            (ToolType::FountainPen, 0.24, FOUNTAIN_MAX_RATIO),
+            (ToolType::FountainPen, 0.24, FOUNTAIN_SHADE_MAX_RATIO),
             (ToolType::Pencil, 0.42, PENCIL_SHADE_MAX_RATIO),
         ] {
             let style = dynamic(&tool, true);
