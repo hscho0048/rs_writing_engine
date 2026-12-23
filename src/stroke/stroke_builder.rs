@@ -1,3 +1,4 @@
+use crate::render::render_item::RenderItem;
 use crate::tool::tool_type::ToolType;
 
 use crate::geometry::Rect;
@@ -150,9 +151,13 @@ impl StrokeBuilder {
         if point_count <= self.preview_emitted_point_count {
             return None;
         }
+        // A fountain pen point's width reads both its neighbours, so the last
+        // point sent goes again now that it has a next one.
+        let reads_direction =
+            self.tool_type == ToolType::FountainPen && self.style.tilt_dynamics_active();
         let start_index = self
             .preview_emitted_point_count
-            .saturating_sub(self.smoothing_radius());
+            .saturating_sub(self.smoothing_radius() + usize::from(reads_direction));
         self.preview_emitted_point_count = point_count;
         let points = self.smoothed_points[start_index..].to_vec();
         let mut stroke = Stroke::new(
@@ -165,6 +170,13 @@ impl StrokeBuilder {
         );
         if let Some(bounds) = self.point_bounds {
             stroke.bounding_box = bounds.inflate(self.style.bounds_pad(&self.tool_type));
+        }
+        if reads_direction && start_index > 0 {
+            // Widths from the whole stroke's neighbours, not the cut tail's.
+            let mut widths =
+                RenderItem::tessellate(&stroke, &self.smoothed_points[start_index - 1..]);
+            widths.remove(0);
+            stroke.tessellation.get_or_fill(|| widths);
         }
         Some(self.apply_audio_metadata(stroke))
     }

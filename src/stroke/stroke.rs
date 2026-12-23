@@ -70,8 +70,9 @@ pub struct Stroke {
     #[serde(default)]
     pub text: Option<String>,
     /// Whole-quarter-turn rotation of the typed glyphs, in degrees (0/90/180/270),
-    /// advanced by `PageData::rotate_clockwise`. Only `ToolType::Text` uses it —
-    /// every other tool's ink rotates through its points alone. `skip_serializing_if`
+    /// advanced by `PageData::rotate_clockwise`. `ToolType::FountainPen` uses it
+    /// too, for the angle of its nib; every other tool's ink rotates through its
+    /// points alone. `skip_serializing_if`
     /// keeps documents without a rotated text anchor byte-identical to before.
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub text_rotation: f32,

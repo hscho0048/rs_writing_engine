@@ -136,6 +136,16 @@ pub fn points_to_path(points: &[InkPoint]) -> String {
 /// Fixed-angle nib ribbon: a union of per-segment quads offset along a constant
 /// nib direction, so calligraphic width variation survives as crisp vector.
 pub fn fountain_ribbon_path(points: &[InkPoint], width: f64) -> Option<String> {
+    fountain_ribbon_path_turned(points, width, 0.0)
+}
+
+/// [`fountain_ribbon_path`] with the nib turned by `rotation` degrees, for ink on
+/// a page that was turned after it was written. Whole quarter turns.
+pub fn fountain_ribbon_path_turned(
+    points: &[InkPoint],
+    width: f64,
+    rotation: f32,
+) -> Option<String> {
     // The `.max` with the length term only ever engages far past any real
     // stroke (FOUNTAIN_MAX_SAMPLES); below it this is the original
     // width-only spacing, which is what keeps the parity fixtures byte-identical.
@@ -158,8 +168,14 @@ pub fn fountain_ribbon_path(points: &[InkPoint], width: f64) -> Option<String> {
     );
     let half_at = |index: usize| 0.05_f64.max(half_lengths[index]);
 
-    let nx = FOUNTAIN_NIB_ANGLE.cos();
-    let ny = FOUNTAIN_NIB_ANGLE.sin();
+    let (cos, sin) = (FOUNTAIN_NIB_ANGLE.cos(), FOUNTAIN_NIB_ANGLE.sin());
+    // Swapped, not recomputed, so JS and Rust agree to the last digit.
+    let (nx, ny) = match (rotation / 90.0).round().rem_euclid(4.0) as u8 {
+        1 => (-sin, cos),
+        2 => (-cos, -sin),
+        3 => (sin, -cos),
+        _ => (cos, sin),
+    };
     let mut d = String::new();
     for index in 0..samples.len() - 1 {
         let a = samples[index];
@@ -232,18 +248,25 @@ pub fn stroke_has_width_variation(points: &[InkPoint]) -> bool {
     max - min > 0.35_f64.max(max * 0.06)
 }
 
-/// Below this share of its own width a pen stroke is drawn from its points even
-/// when they barely vary: the single-path renderer draws at the full width, so a
-/// lightly pressed stroke came out thicker than a firmer one. The pen curve at
-/// strength 1 never gets this low (0.68 + 0.05^0.72 * 0.40, times 0.975 for
-/// speed = 0.708), so strokes saved at the default strength keep their look.
+/// Whether a pen or ballpoint stroke is drawn as a variable-width ribbon. The
+/// single-path renderer draws at the full pen width, so with `point_widths`
+/// (`RenderItem::point_widths`) any stroke of a pressing pen is a ribbon: gating
+/// it on how much the widths vary made a light stroke thicker than a firm one,
+/// and the wet stroke jump when it crossed the gate. A mouse, a finger or a pen
+/// that reports no pressure has 1.0 throughout and keeps the plain path.
 /// Mirrored by render-ribbon.js `penNeedsRibbon`.
-const LIGHT_PEN_RATIO: f64 = 0.7;
+pub fn pen_needs_ribbon(points: &[RenderPoint], point_widths: bool) -> bool {
+    let ink: Vec<InkPoint> = points.iter().map(InkPoint::from).collect();
+    stroke_has_width_variation(&ink)
+        || (point_widths && points.len() >= 2 && points.iter().any(|point| point.pressure < 1.0))
+}
 
-/// Whether a pen or ballpoint stroke is drawn as a variable-width ribbon.
-pub fn pen_needs_ribbon(points: &[InkPoint], base: f64) -> bool {
+/// Whether a pencil stroke is drawn as a ribbon: also when its widths are steady
+/// but not the pencil's own, as with the pencil laid down to shade.
+/// Mirrored by render-ribbon.js `pencilNeedsRibbon`.
+pub fn pencil_needs_ribbon(points: &[InkPoint], base: f64) -> bool {
     stroke_has_width_variation(points)
-        || (points.len() >= 2 && points.iter().all(|point| point.width < base * LIGHT_PEN_RATIO))
+        || (points.len() >= 2 && points.iter().any(|point| (point.width - base).abs() > base * 0.06))
 }
 
 fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String, String)> {
@@ -427,7 +450,20 @@ pub struct InkPath {
 }
 
 pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Option<InkPath> {
-    let points: Vec<InkPoint> = points.iter().map(InkPoint::from).collect();
+    build_ink_path_for(tool, width, points, false, 0.0)
+}
+
+/// [`build_ink_path`] with what the stroke itself adds: `point_widths`
+/// (`RenderItem::point_widths`, pens only) and the nib's `rotation` in degrees
+/// (`Stroke::text_rotation`, fountain pen only).
+pub fn build_ink_path_for(
+    tool: &ToolType,
+    width: f32,
+    render_points: &[RenderPoint],
+    point_widths: bool,
+    rotation: f32,
+) -> Option<InkPath> {
+    let points: Vec<InkPoint> = render_points.iter().map(InkPoint::from).collect();
     if points.len() < 2 {
         return None;
     }
@@ -456,7 +492,7 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
 
     match tool {
         ToolType::Highlighter => stroked(&points),
-        ToolType::FountainPen => match fountain_ribbon_path(&points, base) {
+        ToolType::FountainPen => match fountain_ribbon_path_turned(&points, base, rotation) {
             Some(d) => Some(InkPath {
                 d,
                 joins: String::new(),
@@ -470,8 +506,8 @@ pub fn build_ink_path(tool: &ToolType, width: f32, points: &[RenderPoint]) -> Op
         // back to the stroked centreline for the same reason pen does.
         ToolType::Pen | ToolType::Ballpoint | ToolType::Pencil => {
             let ribbon = match tool {
-                ToolType::Pencil => stroke_has_width_variation(&points),
-                _ => pen_needs_ribbon(&points, base),
+                ToolType::Pencil => pencil_needs_ribbon(&points, base),
+                _ => pen_needs_ribbon(render_points, point_widths),
             };
             if !ribbon {
                 return stroked(&points);
@@ -516,12 +552,53 @@ mod tests {
     }
 
     #[test]
-    fn a_steady_light_pen_stroke_is_drawn_at_its_own_width() {
+    fn a_pressing_pen_is_drawn_at_its_own_widths() {
+        let stroke = |pressures: &[f32]| -> Vec<RenderPoint> {
+            let at = |(i, &pressure): (usize, &f32)| RenderPoint {
+                x: 9.0 * i as f32, y: 0.0, pressure, width: 1.5, speed: 0.0,
+                tilt_x: 0.0, tilt_y: 0.0, azimuth: 0.0, altitude: 0.0, twist: 0.0,
+            };
+            pressures.iter().enumerate().map(at).collect()
+        };
+        assert!(pen_needs_ribbon(&stroke(&[0.30, 0.31, 0.30]), true));
+        assert!(pen_needs_ribbon(&stroke(&[0.2, 0.2]), true), "a piece the eraser left");
+        assert!(pen_needs_ribbon(&stroke(&[0.0, 0.02]), true), "the first samples");
+        assert!(!pen_needs_ribbon(&stroke(&[0.30, 0.31, 0.30]), false), "saved ink keeps its look");
+        assert!(!pen_needs_ribbon(&stroke(&[1.0, 1.0, 1.0]), true), "mouse or finger");
+        assert!(!pen_needs_ribbon(&stroke(&[0.3]), true));
+    }
+
+    #[test]
+    fn a_steady_pencil_off_its_own_width_is_a_ribbon() {
         let steady = |width| [point(0.0, 0.0, width), point(9.0, 0.0, width)];
-        assert!(pen_needs_ribbon(&steady(1.2), 2.0));
-        assert!(!pen_needs_ribbon(&steady(1.42), 2.0)); // the lightest at strength 1
-        assert!(!pen_needs_ribbon(&steady(2.0), 2.0));
-        assert!(!pen_needs_ribbon(&steady(1.2)[..1], 2.0));
+        assert!(pencil_needs_ribbon(&steady(4.65), 3.0), "laid down");
+        assert!(pencil_needs_ribbon(&steady(2.6), 3.0), "pressed lightly");
+        assert!(!pencil_needs_ribbon(&steady(3.0), 3.0) && !pencil_needs_ribbon(&steady(2.9), 3.0));
+        assert!(!pencil_needs_ribbon(&steady(4.65)[..1], 3.0));
+    }
+
+    #[test]
+    fn a_turned_nib_turns_the_ribbon() {
+        let line = |dx: f64, dy: f64| [point(100.0, 100.0, 5.0), point(100.0 + dx, 100.0 + dy, 5.0)];
+        // The shoelace area of the one-direction ribbon, i.e. its thickness.
+        let area = |d: String| -> f64 {
+            d.split('Z').filter(|quad| !quad.is_empty()).map(|quad| {
+                let corners: Vec<(f64, f64)> = quad[1..].split('L').map(|corner| {
+                    let (x, y) = corner.split_once(',').unwrap();
+                    (x.parse().unwrap(), y.parse().unwrap())
+                }).collect();
+                (0..4).map(|i| {
+                    let ((ax, ay), (bx, by)) = (corners[i], corners[(i + 1) % 4]);
+                    ax * by - bx * ay
+                }).sum::<f64>().abs() / 2.0
+            }).sum()
+        };
+        let written = area(fountain_ribbon_path_turned(&line(80.0, 0.0), 5.0, 0.0).unwrap());
+        // A clockwise turn takes the horizontal line to a vertical one.
+        let turned = area(fountain_ribbon_path_turned(&line(0.0, 80.0), 5.0, 90.0).unwrap());
+        assert!((written - turned).abs() < written * 0.01, "{written} {turned}");
+        let unturned = area(fountain_ribbon_path_turned(&line(0.0, 80.0), 5.0, 0.0).unwrap());
+        assert!((written - unturned).abs() > written * 0.1);
     }
 
     // An infinite coordinate makes `segment_end` infinite, and no finite number

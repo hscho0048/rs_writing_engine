@@ -121,6 +121,7 @@ fn item_for(case: &serde_json::Value) -> RenderItem {
         path_fill: path.as_ref().is_some_and(|path| path.fill),
         text_rotation: 0.0,
         text_bold: false,
+        point_widths: false,
     }
 }
 

@@ -61,7 +61,7 @@ struct CachedInkPath {
 }
 
 impl TessellationCache {
-    fn get_or_fill(&self, compute: impl FnOnce() -> Vec<RenderPoint>) -> Arc<[RenderPoint]> {
+    pub(crate) fn get_or_fill(&self, compute: impl FnOnce() -> Vec<RenderPoint>) -> Arc<[RenderPoint]> {
         let mut slot = self.points.borrow_mut();
         slot.get_or_insert_with(|| compute().into()).clone()
     }
@@ -200,10 +200,15 @@ pub struct RenderItem {
     /// field desyncs the decoder.
     #[serde(default)]
     pub text_rotation: f32,
-    /// Bold typed text (mirrors `Stroke::text_bold`). Last field, so the JS
-    /// decoder reads it last (one bincode bool byte).
+    /// Bold typed text (mirrors `Stroke::text_bold`).
     #[serde(default)]
     pub text_bold: bool,
+    /// Pen and ballpoint: draw at the point widths however little they vary
+    /// (`ink_path::pen_needs_ribbon`). Set for strokes stronger than the
+    /// original pressure strength 1; ink saved at that strength keeps its look.
+    /// Last field, so the JS decoder reads it last (one bincode bool byte).
+    #[serde(default)]
+    pub point_widths: bool,
 }
 
 impl RenderItem {
@@ -241,6 +246,7 @@ impl RenderItem {
             grain_seed: None,
             text_rotation: image.rotation,
             text_bold: false,
+            point_widths: false,
         }
     }
 
@@ -258,11 +264,20 @@ impl RenderItem {
             .get_or_fill(|| Self::tessellate(stroke, points));
         // Committed strokes only: a preview's geometry changes every frame and the
         // host builds its own wet ink, so building a path there would be waste.
+        let point_widths = matches!(stroke.tool_type, ToolType::Pen | ToolType::Ballpoint)
+            && stroke.style.pressure_enabled
+            && stroke.style.pressure_sensitivity > 1.0;
         let ink_path = if is_preview {
             None
         } else {
             stroke.tessellation.ink_path_or_fill(|| {
-                ink_path::build_ink_path(&stroke.tool_type, stroke.style.width, &render_points)
+                ink_path::build_ink_path_for(
+                    &stroke.tool_type,
+                    stroke.style.width,
+                    &render_points,
+                    point_widths,
+                    stroke.text_rotation,
+                )
             })
         };
         Self {
@@ -295,10 +310,11 @@ impl RenderItem {
                 .then(|| stroke.stroke_id.clone()),
             text_rotation: stroke.text_rotation,
             text_bold: stroke.text_bold,
+            point_widths,
         }
     }
 
-    fn tessellate(stroke: &Stroke, points: &[StrokePoint]) -> Vec<RenderPoint> {
+    pub(crate) fn tessellate(stroke: &Stroke, points: &[StrokePoint]) -> Vec<RenderPoint> {
         let last = points.len().saturating_sub(1);
         points
             .iter()
@@ -310,7 +326,9 @@ impl RenderItem {
                 width: stroke.style.effective_width_for_point(
                     &stroke.tool_type,
                     point,
-                    neighbour_direction(points, index, last),
+                    // As it was written: a turned page turns the ink, not the tilt.
+                    neighbour_direction(points, index, last)
+                        .map(|direction| direction - stroke.text_rotation.to_radians()),
                 ),
                 speed: point.speed,
                 tilt_x: point.tilt_x,

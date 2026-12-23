@@ -251,7 +251,8 @@ impl PageData {
     /// the pre-rotation height, so ink stays glued to what it was written over.
     /// A text anchor's points carry only its position, so the glyphs need their
     /// own quarter turn (`Stroke::text_rotation`) on top of the point remap —
-    /// without it typed text stays upright while handwriting turns 90°.
+    /// without it typed text stays upright while handwriting turns 90°. The
+    /// fountain pen's nib angle takes the same turn, or its lines change width.
     pub fn rotate_clockwise(&mut self) {
         let old_height = self.height;
         for stroke in &mut self.strokes {
@@ -260,7 +261,8 @@ impl PageData {
                 point.x = old_height - y;
                 point.y = x;
             }
-            if stroke.tool_type == ToolType::Text {
+            // The fountain pen's nib keeps the angle it was written at.
+            if matches!(stroke.tool_type, ToolType::Text | ToolType::FountainPen) {
                 stroke.text_rotation = (stroke.text_rotation + 90.0).rem_euclid(360.0);
             }
             stroke.refresh_metrics();

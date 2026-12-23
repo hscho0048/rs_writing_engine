@@ -54,9 +54,8 @@ use tiny_skia::{
 };
 
 use crate::render::ink_path::{
-    fountain_ribbon_path, pen_needs_ribbon, points_to_path, stroke_has_width_variation,
-    variable_width_ribbon,
-    InkPoint,
+    fountain_ribbon_path_turned, pen_needs_ribbon, pencil_needs_ribbon, points_to_path,
+    variable_width_ribbon, InkPoint,
 };
 use crate::render::render_item::RenderItem;
 use crate::render::render_layer::RenderLayerKind;
@@ -196,7 +195,7 @@ fn draw_ballpoint(
 ) {
     let filled = match item.path_d.as_deref() {
         Some(_) => item.path_fill,
-        None => pen_needs_ribbon(points, f64::from(ink.width)),
+        None => pen_needs_ribbon(&item.render_points, item.point_widths),
     };
     if !filled {
         stroke_centreline(
@@ -260,7 +259,7 @@ fn draw_fountain_pen(
     let ribbon = match item.path_d.as_deref() {
         Some(d) if item.path_fill => Some(d.to_string()),
         Some(_) => None,
-        None => fountain_ribbon_path(points, ink.width),
+        None => fountain_ribbon_path_turned(points, ink.width, item.text_rotation),
     };
     match ribbon.as_deref().and_then(parse_path) {
         Some(path) => fill_direct(pixmap, &path, ink, alpha, transform),
@@ -279,7 +278,7 @@ fn draw_fountain_pen(
 /// One full-width ribbon (`drawPencilCommitted`, ungrained branch), built from
 /// `render_points` through the same byte-gated builder the host uses.
 fn draw_pencil(pixmap: &mut Pixmap, points: &[InkPoint], ink: &Ink, transform: Transform) {
-    let ribbon = if stroke_has_width_variation(points) {
+    let ribbon = if pencil_needs_ribbon(points, ink.width) {
         variable_width_ribbon(points, ink.width)
     } else {
         None
@@ -412,6 +411,7 @@ mod tests {
             },
             grain_seed: (tool == ToolType::Pencil).then(|| "stroke_1".to_string()),
             text_rotation: 0.0,
+            point_widths: false,
             text_bold: false,
             tool_type: tool,
             color: "#1D3F8F".to_string(),
