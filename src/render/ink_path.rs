@@ -64,6 +64,17 @@ pub struct InkPoint {
     pub width: f64,
 }
 
+/// Half the width of each point with the ends' width limit applied, for the pencil's
+/// own sampling (pdf/pencil.rs).
+pub(crate) fn limited_half_widths(points: &[InkPoint], base: f64) -> Vec<f64> {
+    let samples: Vec<Sample> = points
+        .iter()
+        .map(|point| Sample { x: point.x, y: point.y, width: point.width, angle: None })
+        .collect();
+    let half_widths: Vec<f64> = points.iter().map(|point| point.width * 0.5).collect();
+    limit_width_slope(&samples, &half_widths, base)
+}
+
 impl From<&RenderPoint> for InkPoint {
     fn from(point: &RenderPoint) -> Self {
         Self {

@@ -7,7 +7,7 @@ use crate::stroke::stroke_style::BlendMode;
 use crate::search::handwriting_index::HandwritingIndexEntry;
 use crate::storage::document_data::DocumentData;
 use crate::storage::page_data::PageData;
-use crate::stroke::stroke::{pencil_grain_fill, Stroke};
+use crate::stroke::stroke::Stroke;
 use crate::tool::tool_type::ToolType;
 
 use super::annotations::{
@@ -17,6 +17,7 @@ use super::annotations::{
 use super::page_template::{append_template, is_dark};
 use super::pdf_builder::PdfBuilder;
 use super::pdf_export_model::PdfExportOptions;
+use super::pencil::{pencil_masks, PencilMask};
 use super::svg_path::append_svg_path;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +105,29 @@ pub fn export_document_to_pdf(
             .filter(|entry| entry.page_id == page.page_id)
             .collect();
         let mut states = BTreeSet::new();
-        let content = build_page_content(page, options, &page_ocr_entries, paper, &mut states);
+        let mut masks: Vec<PencilMask> = Vec::new();
+        let (content, ink) =
+            build_page_content(page, options, &page_ocr_entries, paper, &mut states, &mut masks);
+        let mut xobjects: Vec<(String, usize)> = masks
+            .iter()
+            .enumerate()
+            .map(|(index, mask)| (format!("Pencil{index}"), builder.add_object(mask.object())))
+            .collect();
+        if let Some(ink) = ink {
+            // Isolated, as the page's ink is on screen: the pencil multiplies with other
+            // ink and not with the paper, a source page or a picture.
+            let id = builder.add_stream_with(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 {} {}] \
+                     /Group << /S /Transparency /I true /CS /DeviceRGB >> /Resources {} ",
+                    pdf_number(page.width),
+                    pdf_number(page.height),
+                    page_resources(ocr_font_id, &states, &xobjects)
+                ),
+                ink.as_bytes(),
+            );
+            xobjects = vec![(INK_GROUP.to_string(), id)];
+        }
         let content_id = builder.add_stream(content.as_bytes());
         let annotation_ids = if options.include_annotations {
             add_annotation_objects(&mut builder, page)
@@ -118,7 +141,7 @@ pub fn export_document_to_pdf(
                 "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {} {}] /Resources {} /Contents {content_id} 0 R{} >>\n",
                 pdf_number(page.width),
                 pdf_number(page.height),
-                page_resources(ocr_font_id, &states),
+                page_resources(ocr_font_id, &states, &xobjects),
                 annotation_refs(&annotation_ids)
             ),
         );
@@ -148,6 +171,9 @@ pub fn export_document_to_pdf(
 /// Content-stream comment that separates the background/template from the ink.
 pub const INK_MARKER: &str = "% inkdesk:ink\n";
 
+/// The page's ink as one transparency group, on pages with pencil ink.
+const INK_GROUP: &str = "InkGroup";
+
 /// Where the host slots an image template (only written with the background on).
 pub const TEMPLATE_MARKER: &str = "% inkdesk:template\n";
 
@@ -157,7 +183,8 @@ fn build_page_content(
     ocr_entries: &[&HandwritingIndexEntry],
     paper: Option<&serde_json::Value>,
     states: &mut BTreeSet<InkState>,
-) -> String {
+    masks: &mut Vec<PencilMask>,
+) -> (String, Option<String>) {
     let mut content = String::new();
 
     // Multiply on dark paper hides the ink; the screen drops it there too.
@@ -181,8 +208,18 @@ fn build_page_content(
         .strokes
         .iter()
         .partition(|stroke| matches!(stroke.tool_type, ToolType::Highlighter));
-    for stroke in highlights.into_iter().chain(ink) {
-        append_stroke(&mut content, page, stroke, options, dark_paper, states);
+    for stroke in highlights {
+        append_stroke(&mut content, page, stroke, options, dark_paper, states, masks);
+    }
+    let grouped = options.include_writing
+        && ink.iter().any(|stroke| matches!(stroke.tool_type, ToolType::Pencil));
+    let mut group = String::new();
+    for stroke in ink {
+        let target = if grouped { &mut group } else { &mut content };
+        append_stroke(target, page, stroke, options, dark_paper, states, masks);
+    }
+    if grouped {
+        content.push_str(&format!("q\n/{INK_GROUP} Do\nQ\n"));
     }
 
     if options.include_annotations {
@@ -201,7 +238,7 @@ fn build_page_content(
         content.push_str("q\nQ\n");
     }
 
-    content
+    (content, grouped.then_some(group))
 }
 
 /// The paper colour of a page: a colour stored on the page itself, else the
@@ -241,6 +278,7 @@ fn append_stroke(
     options: &PdfExportOptions,
     dark_paper: bool,
     states: &mut BTreeSet<InkState>,
+    masks: &mut Vec<PencilMask>,
 ) {
     if stroke.points.is_empty() {
         return;
@@ -263,13 +301,13 @@ fn append_stroke(
 
     let (red, green, blue, colour_alpha) =
         parse_color(&stroke.style.color).unwrap_or((0.0, 0.0, 0.0, 1.0));
-    let grain = if matches!(stroke.tool_type, ToolType::Pencil) {
-        PENCIL_GRAIN_COVERAGE + (1.0 - PENCIL_GRAIN_COVERAGE) * pencil_grain_fill(stroke)
-    } else {
-        1.0
-    };
-    // As on screen: colour alpha and stroke opacity multiply.
-    let alpha = (colour_alpha * stroke.effective_opacity() * grain).clamp(0.0, 1.0);
+    let pencil = matches!(stroke.tool_type, ToolType::Pencil);
+    let item = RenderItem::from_stroke(stroke, false);
+    let grain = if pencil { pencil_masks(&item) } else { Vec::new() };
+    // As on screen: colour alpha and stroke opacity multiply. The pencil's density is
+    // in its grain; one too large for that is its silhouette in a flat tone.
+    let opacity = if grain.is_empty() { stroke.effective_opacity() } else { 1.0 };
+    let alpha = (colour_alpha * opacity).clamp(0.0, 1.0);
     let multiply =
         !dark_paper && (is_highlighter || matches!(stroke.style.blend_mode, BlendMode::Multiply));
     let state = ((alpha * 100.0).round() as u32, multiply);
@@ -279,7 +317,25 @@ fn append_stroke(
     // The same geometry the app draws: a filled pressure-width ribbon (plus its
     // round joins) or a smooth centreline, from the engine's ink builders.
     // Strokes without one (shapes) keep the constant-width polyline below.
-    let item = RenderItem::from_stroke(stroke, false);
+    if !grain.is_empty() {
+        for mask in grain {
+            let (width, height) = mask.size();
+            let (x, y) = page_point_to_pdf(mask.x, mask.y + height, page.height);
+            content.push_str(&format!(
+                "q\n{graphics_state} gs\n{} {} {} rg\n{} 0 0 {} {} {} cm\n/Pencil{} Do\nQ\n",
+                pdf_number(red),
+                pdf_number(green),
+                pdf_number(blue),
+                pdf_number(width),
+                pdf_number(height),
+                pdf_number(x),
+                pdf_number(y),
+                masks.len()
+            ));
+            masks.push(mask);
+        }
+        return;
+    }
     if let Some(d) = item.path_d.as_deref() {
         let mut path = String::new();
         let joins = if item.path_fill {
@@ -331,11 +387,6 @@ fn append_stroke(
     content.push_str("S\nQ\n");
 }
 
-/// Pencil ink on screen is masked by the grain tile; without the grain a solid
-/// export at the stroke's own opacity would print far darker. The point of an
-/// upright pencil fills part of it.
-const PENCIL_GRAIN_COVERAGE: f32 = 0.5;
-
 /// (opacity in percent, multiply blend) of one `ExtGState`.
 type InkState = (u32, bool);
 
@@ -352,7 +403,7 @@ fn state_name((percent, multiply): InkState) -> String {
     }
 }
 
-fn page_resources(ocr_font_id: usize, used: &BTreeSet<InkState>) -> String {
+fn page_resources(ocr_font_id: usize, used: &BTreeSet<InkState>, xobjects: &[(String, usize)]) -> String {
     let mut states = BTreeSet::from(FIXED_STATES);
     states.extend(used);
     let states: String = states
@@ -366,7 +417,9 @@ fn page_resources(ocr_font_id: usize, used: &BTreeSet<InkState>) -> String {
             )
         })
         .collect();
-    format!("<< /Font << /F1 {ocr_font_id} 0 R >> /ExtGState <<{states} >> >>")
+    let named: String = xobjects.iter().map(|(name, id)| format!(" /{name} {id} 0 R")).collect();
+    let xobjects = if named.is_empty() { named } else { format!(" /XObject <<{named} >>") };
+    format!("<< /Font << /F1 {ocr_font_id} 0 R >> /ExtGState <<{states} >>{xobjects} >>")
 }
 
 pub(super) fn page_point_to_pdf(x: f32, y: f32, page_height: f32) -> (f32, f32) {
@@ -395,41 +448,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_upright_pencil_exports_as_dark_as_it_looks() {
+    fn pencil_exports_as_grain_masks_in_its_colour() {
         use crate::stroke::stroke_point::StrokePoint;
         use crate::stroke::stroke_style::StrokeStyle;
 
-        // The stroke's alpha in percent, by the pen's tilt.
-        let alpha = |tilt_x: f32, new_ink: bool| {
-            let style = StrokeStyle {
-                tilt_enabled: true,
-                tilt_dynamics: true,
-                nib_follows_tilt: new_ink,
-                ..StrokeStyle::pen("#3f403d", 3.0)
-            };
-            let points = (0..5)
-                .map(|i| {
-                    let mut point = StrokePoint::new(100.0 + 9.0 * i as f32, 100.0, i);
-                    point.tilt_x = tilt_x;
-                    point
-                })
-                .collect();
-            let mut document = DocumentData::new("doc", "Pencil", 612.0, 792.0);
-            let page = &mut document.pages[0];
-            let id = page.page_id.clone();
-            page.add_stroke(Stroke::new("s".into(), id, ToolType::Pencil, style, points, 0));
-            let pdf = export_document_to_pdf(&document, &PdfExportOptions::default(), &[]).unwrap();
-            let text = String::from_utf8_lossy(&pdf).into_owned();
-            text.split("/ca ")
-                .skip(1)
-                .map(|rest| rest.split(|c: char| !(c.is_ascii_digit() || c == '.')).next().unwrap().parse::<f32>().unwrap())
-                .map(|value| (value * 100.0).round() as u32)
-                .filter(|percent| !FIXED_STATES.iter().any(|(fixed, _)| fixed == percent))
-                .max()
-        };
-        assert_eq!(alpha(2.0, true), Some(88), "point");
-        assert_eq!(alpha(29.0, true), Some(44), "grip");
-        assert_eq!(alpha(2.0, false), Some(50), "saved before");
+        let mut document = DocumentData::new("doc", "Pencil", 612.0, 792.0);
+        let page = &mut document.pages[0];
+        let points = (0..20).map(|i| StrokePoint::new(100.0 + 9.0 * i as f32, 100.0, i)).collect();
+        let id = page.page_id.clone();
+        let style = StrokeStyle::pen("#ff0000", 6.0);
+        page.add_stroke(Stroke::new("s".into(), id, ToolType::Pencil, style, points, 0));
+        let pdf = export_document_to_pdf(&document, &PdfExportOptions::default(), &[]).unwrap();
+        let text = String::from_utf8_lossy(&pdf).into_owned();
+        assert!(text.contains("1 0 0 rg"), "the stroke's own colour");
+        assert!(text.contains("/Pencil0 Do") && text.contains("/XObject << /Pencil0 "), "drawn and named");
+        assert!(text.contains("/ImageMask true"));
+        // Multiplied inside the isolated group, which lies on the page as it is.
+        assert!(text.contains("/InkGroup Do") && text.contains("/S /Transparency /I true"));
     }
 
     #[test]
@@ -516,6 +551,7 @@ mod tests {
             &PdfExportOptions::default(),
             false,
             &mut BTreeSet::new(),
+            &mut Vec::new(),
         );
         // A pressure stroke is a FILLED ribbon with curved join discs, not a
         // constant-width line.
@@ -548,6 +584,7 @@ mod tests {
             &PdfExportOptions::default(),
             false,
             &mut BTreeSet::new(),
+            &mut Vec::new(),
         );
         // Constant width stays a stroked centreline, now smoothed with curves.
         assert!(

@@ -37,13 +37,11 @@
 //!   which the engine has or should have.
 //! * **The lasso marquee.** Dashed, and coloured from a live CSS custom property
 //!   (`--accent-cyan`) that changes with the host's theme. It is chrome, not ink.
-//! * **Pencil graphite grain.** The host masks the ribbon with a 1800px
-//!   paper-scan PNG (`frontend/assets/pencil_texture.png`), phase-anchored per
-//!   stroke from `RenderItem::grain_seed`. That is a raster asset living in the
-//!   host, not a filter this side can specify — so the reference draws the
-//!   ungrained ribbon, which is exactly the host's own branch for a tile that has
-//!   not decoded yet. Everything the engine owns about pencil — the geometry,
-//!   the multiply blend, the grain identity — is defined here; the tile is not.
+//! * **Pencil graphite grain.** The host works it out per pixel from the render points
+//!   (frontend render-pencil.js; the PDF writer does the same in pdf/pencil.rs), so
+//!   the reference draws the plain ribbon at the stroke's flat tone. Everything the
+//!   engine owns about pencil — the geometry, the multiply blend, the grain
+//!   identity — is defined here; the grain is not.
 //!
 //! Wet previews are skipped outright: the host owns them by contract, and they
 //! carry no `path_d` to be authoritative about.
@@ -280,7 +278,7 @@ fn draw_fountain_pen(
     }
 }
 
-/// One full-width ribbon (`drawPencilCommitted`, ungrained branch), built from
+/// One full-width ribbon (the pencil's footprint), built from
 /// `render_points` through the same byte-gated builder the host uses.
 fn draw_pencil(pixmap: &mut Pixmap, points: &[InkPoint], ink: &Ink, transform: Transform) {
     let ribbon = if pencil_needs_ribbon(points, ink.width) {
@@ -321,7 +319,7 @@ fn fill_direct(pixmap: &mut Pixmap, path: &Path, ink: &Ink, alpha: f32, transfor
 }
 
 /// Fill several overlapping paths as ONE shape, then fade the result — the
-/// scratch-layer dance `drawBallpointVariable` and `drawPencilCommitted` do.
+/// scratch-layer dance `drawBallpointVariable` does.
 /// Filling them separately under a shared alpha would darken every overlap twice.
 fn fill_composited(
     pixmap: &mut Pixmap,

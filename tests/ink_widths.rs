@@ -356,3 +356,42 @@ fn the_pencils_point_keeps_its_share_of_the_width_at_any_pressure_strength() {
         }
     }
 }
+
+/// The pencil's grain is worked out from the render points: they must come back from a
+/// saved note as they were, in any colour, and carry no pressure with the setting off.
+#[test]
+fn a_saved_pencil_stroke_comes_back_with_the_points_it_was_drawn_from() {
+    use writing_engine::{InputEvent, InputEventType, PointerType, WritingEngine};
+    let mut engine = WritingEngine::new("document_1", "Note", 720.0, 960.0);
+    let page = engine.document().pages[0].page_id.clone();
+    for (index, pressure_on) in [true, false].into_iter().enumerate() {
+        engine.set_tool(ToolType::Pencil);
+        let mut style = WritingEngine::default_style_for_tool(&ToolType::Pencil);
+        style.color = "#2563eb".into();
+        style.pressure_enabled = pressure_on;
+        engine.set_style(style);
+        for step in 0..30u64 {
+            let kind = match step {
+                0 => InputEventType::PointerDown,
+                29 => InputEventType::PointerUp,
+                _ => InputEventType::PointerMove,
+            };
+            let mut event = InputEvent::new(
+                kind, "document_1", &page, 1, PointerType::Pen,
+                40.3 + 7.7 * step as f32, 100.0 + 200.0 * index as f32, 1 + step * 8,
+            );
+            event.pressure = Some(0.2 + 0.02 * step as f32);
+            event.tilt_x = Some(31.0);
+            engine.handle_pointer_event(event);
+        }
+    }
+    let drawn = engine.render_page(&page).render_items;
+    let json = engine.save_document_json().unwrap();
+    let mut opened = WritingEngine::load_document_json(&json).unwrap();
+    let again = opened.render_page(&page).render_items;
+    assert_eq!(drawn.len(), 2);
+    assert_eq!(drawn, again);
+    assert!(drawn.iter().all(|item| item.color == "#2563eb"));
+    assert!(drawn[0].render_points.iter().any(|point| point.pressure < 0.6));
+    assert!(drawn[1].render_points.iter().all(|point| point.pressure == 1.0));
+}

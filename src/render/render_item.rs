@@ -323,13 +323,17 @@ impl RenderItem {
 
     pub(crate) fn tessellate(stroke: &Stroke, points: &[StrokePoint]) -> Vec<RenderPoint> {
         let last = points.len().saturating_sub(1);
+        // The pencil's darkness follows the tilt of its render points too: none with the
+        // tilt dynamics off.
+        let upright = matches!(stroke.tool_type, ToolType::Pencil)
+            && !stroke.style.tilt_dynamics_active();
         points
             .iter()
             .enumerate()
             .map(|(index, point)| RenderPoint {
                 x: point.x,
                 y: point.y,
-                pressure: point.pressure,
+                pressure: drawn_pressure(stroke, point.pressure),
                 width: stroke.style.effective_width_for_point(
                     &stroke.tool_type,
                     point,
@@ -338,14 +342,29 @@ impl RenderItem {
                         .map(|direction| direction - stroke.text_rotation.to_radians()),
                 ),
                 speed: point.speed,
-                tilt_x: point.tilt_x,
-                tilt_y: point.tilt_y,
+                tilt_x: if upright { 0.0 } else { point.tilt_x },
+                tilt_y: if upright { 0.0 } else { point.tilt_y },
                 azimuth: point.azimuth,
                 altitude: point.altitude,
                 twist: point.twist,
             })
             .collect()
     }
+}
+
+/// The pencil's darkness follows the pressure of its render points, so they carry
+/// what the Pressure setting leaves of it: 1 with the setting off. The other tools
+/// ship the pen's own. Mirrors editor-prediction.js `previewRenderPoint`.
+fn drawn_pressure(stroke: &Stroke, pressure: f32) -> f32 {
+    if !matches!(stroke.tool_type, ToolType::Pencil) {
+        return pressure;
+    }
+    let strength = if stroke.style.pressure_enabled {
+        stroke.style.pressure_sensitivity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    1.0 + strength * (pressure - 1.0)
 }
 
 /// Heading from the previous to the next point (clamped to the list ends), or

@@ -260,6 +260,10 @@ impl PageData {
                 let (x, y) = (point.x, point.y);
                 point.x = old_height - y;
                 point.y = x;
+                // The pencil's softer edge lies on the side the pen leaned to.
+                if matches!(stroke.tool_type, ToolType::Pencil) {
+                    (point.tilt_x, point.tilt_y) = (-point.tilt_y, point.tilt_x);
+                }
             }
             // The fountain pen's nib keeps the angle it was written at.
             if matches!(stroke.tool_type, ToolType::Text | ToolType::FountainPen) {

@@ -163,7 +163,9 @@ impl Stroke {
 
     /// The opacity the stroke is drawn at. Pencil with tilt dynamics is darkest on
     /// its point and lays down lighter "side of the lead" coverage, by the mean over
-    /// its points. Everything else is `style.opacity` unchanged.
+    /// its points: the flat tone for a host without its grain. The app draws the grain
+    /// from the points instead (render-pencil.js). Everything else is `style.opacity`
+    /// unchanged.
     pub fn effective_opacity(&self) -> f32 {
         effective_opacity(&self.tool_type, &self.style, &self.points)
     }
@@ -172,16 +174,6 @@ impl Stroke {
         self.points.is_empty()
     }
 }
-/// How far the point of an upright pencil fills the gaps of the paper's grain, 0 to
-/// 1 (render-pencil.js `pencilGrainFill`, same 0.75).
-pub(crate) fn pencil_grain_fill(stroke: &Stroke) -> f32 {
-    if !stroke.style.nib_follows_tilt || stroke.points.is_empty() {
-        return 0.0;
-    }
-    let total: f32 = stroke.points.iter().map(|point| point_amount(point).unwrap_or(0.0)).sum();
-    0.75 * total / stroke.points.len() as f32
-}
-
 /// The body of [`Stroke::effective_opacity`], shared with the stroke builder.
 pub(crate) fn effective_opacity(tool: &ToolType, style: &StrokeStyle, points: &[StrokePoint]) -> f32 {
     if !style.tilt_dynamics_active() || !matches!(tool, ToolType::Pencil) || points.is_empty() {

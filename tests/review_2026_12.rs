@@ -342,8 +342,8 @@ fn bo113_pdf_keeps_each_ink_opacity() {
     let pdf = pdf_string(&engine);
     assert!(pdf.contains("/GSa20 << /Type /ExtGState /CA 0.200 /ca 0.200 >>"), "{pdf}");
     assert!(pdf.contains("/GSa20 gs"));
-    // Pencil: its opacity thinned by the grain, multiplied.
-    assert!(pdf.contains("/GSm48 gs") && pdf.contains("/BM /Multiply"), "{pdf}");
+    // Pencil: the grain is a mask, multiplied.
+    assert!(pdf.contains("/GSm100 gs") && pdf.contains("/BM /Multiply"), "{pdf}");
 }
 
 // 보110

@@ -16,7 +16,12 @@ impl PdfBuilder {
     }
 
     pub(super) fn add_stream(&mut self, stream: &[u8]) -> usize {
-        let mut object = format!("<< /Length {} >>\nstream\n", stream.len()).into_bytes();
+        self.add_stream_with("", stream)
+    }
+
+    /// A stream with more entries in its dictionary.
+    pub(super) fn add_stream_with(&mut self, entries: &str, stream: &[u8]) -> usize {
+        let mut object = format!("<< {entries}/Length {} >>\nstream\n", stream.len()).into_bytes();
         object.extend_from_slice(stream);
         if !stream.ends_with(b"\n") {
             object.push(b'\n');
