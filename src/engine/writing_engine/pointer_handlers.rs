@@ -75,7 +75,10 @@ impl WritingEngine {
     fn stroke_tool_at_start(&self, event: &InputEvent) -> ActiveStroke {
         let eraser_mode = event.eraser_mode.clone();
         let pointer_id = event.pointer_id;
-        match Self::temporary_tool_for_event(event) {
+        // A mouse and a finger have no pressure to read. Taken as full pressure they
+        // drew a fountain pen 1.38x its width; they draw every tool at the width set.
+        let presses = event.pressure.is_some() || matches!(event.pointer_type, PointerType::Pen);
+        let mut active = match Self::temporary_tool_for_event(event) {
             Some(tool) => {
                 // The eraser and lasso keep their defaults: the remap is a
                 // momentary action, not a return to the tool as last set up.
@@ -101,7 +104,9 @@ impl WritingEngine {
                 eraser_mode,
                 pointer_id,
             },
-        }
+        };
+        active.style.pressure_enabled &= presses;
+        active
     }
 
     /// Resolve which tool handles this event, and latch it on pen-down.

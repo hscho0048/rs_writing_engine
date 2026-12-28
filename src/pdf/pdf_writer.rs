@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::render::color::parse as parse_color;
+use crate::render::ink_path::base_stroke_width;
 use crate::render::render_item::RenderItem;
 use crate::stroke::stroke_style::BlendMode;
 use crate::search::handwriting_index::HandwritingIndexEntry;
@@ -353,7 +354,7 @@ fn append_stroke(
                     "{graphics_state} gs\n{red} {green} {blue} rg\n{path}f\nQ\n"
                 ));
             } else {
-                let width = pdf_number(stroke.style.width.max(0.75));
+                let width = pdf_number(base_stroke_width(f64::from(stroke.style.width)) as f32);
                 content.push_str(&format!(
                     "{graphics_state} gs\n{red} {green} {blue} RG\n{width} w\n1 J\n1 j\n{path}S\nQ\n"
                 ));

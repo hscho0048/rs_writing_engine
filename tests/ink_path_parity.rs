@@ -12,8 +12,8 @@
 use std::path::PathBuf;
 
 use writing_engine::render::ink_path::{
-    build_ink_path_for, fountain_ribbon_path, points_to_path, stroke_has_width_variation,
-    variable_width_ribbon, InkPoint, FOUNTAIN_NIB_ANGLE,
+    base_stroke_width, build_ink_path_for, fountain_ribbon_path, points_to_path,
+    stroke_has_width_variation, variable_width_ribbon, InkPoint, FOUNTAIN_NIB_ANGLE,
 };
 use writing_engine::render::js_number::{js_hypot, js_number_to_string, js_round};
 use writing_engine::render::render_item::RenderPoint;
@@ -143,9 +143,6 @@ fn tool_of(name: &str) -> ToolType {
 }
 
 // render-core.js `baseStrokeWidth`.
-fn base_width(width: f64) -> f64 {
-    0.75_f64.max(if width == 0.0 { 1.0 } else { width })
-}
 
 /// Every fixture case, through the builder its tool actually uses, compared
 /// against the frozen JS string.
@@ -159,7 +156,7 @@ fn every_builder_matches_the_javascript_oracle_byte_for_byte() {
     for case in cases {
         let name = case["name"].as_str().expect("name");
         let tool = case["tool"].as_str().expect("tool");
-        let width = base_width(case["width"].as_f64().expect("width") as f32 as f64);
+        let width = base_stroke_width(case["width"].as_f64().expect("width") as f32 as f64);
         let points = ink_points(case);
         let expected = &case["expected"];
         let kind = expected["kind"].as_str().expect("kind");

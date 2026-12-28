@@ -94,6 +94,21 @@ pub struct Ribbon {
     pub joins: String,
 }
 
+/// The width a stroke is drawn from (render-core.js `baseStrokeWidth`): never
+/// below the thinnest pen, and 1 for a missing one.
+pub fn base_stroke_width(width: f64) -> f64 {
+    MIN_PEN_WIDTH.max(if width == 0.0 || width.is_nan() { 1.0 } else { width })
+}
+
+/// The thinnest pen the host offers.
+const MIN_PEN_WIDTH: f64 = 0.1;
+
+/// The least half width a round line is drawn at, so a light touch still shows:
+/// 0.3, and in proportion for a pen thinner than 1.
+pub(crate) fn min_half_width(base: f64) -> f64 {
+    0.3 * base.min(1.0)
+}
+
 fn coord(value: f64) -> String {
     js_number_to_string(round2(value))
 }
@@ -158,7 +173,7 @@ const NIB_STAMP_CORNERS: usize = 20;
 /// Half the nib's length for a point drawn at `point_width`.
 pub(crate) fn fountain_nib_half_length(width: f64, point_width: f64) -> f64 {
     let stable_width = width * 0.38 + point_width * 0.62;
-    0.28_f64.max(stable_width * 0.64)
+    (0.28 * width.min(1.0)).max(stable_width * 0.64)
 }
 
 /// Direction of the flat nib for a pen leaning by these angles (degrees), as a
@@ -265,7 +280,7 @@ pub fn fountain_ribbon_path_turned(
             .collect(),
         if leans.is_some() { 3 } else { 1 },
     );
-    let half_at = |index: usize| 0.05_f64.max(half_lengths[index]);
+    let half_at = |index: usize| (0.05 * width.min(1.0)).max(half_lengths[index]);
 
     let nibs = leans.map(|leans| fountain_nibs(points, leans, width));
     let nib_at = |index: usize| {
@@ -570,7 +585,7 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> 
     if points.len() < 2 {
         return None;
     }
-    let base = 0.2_f64.max(if width == 0.0 { 1.0 } else { width });
+    let base = base_stroke_width(width);
     let spacing = ribbon_spacing(base, path_length(points));
     let mut samples = collect_stroke_samples(points, spacing);
     if samples.len() < 2 {
@@ -581,7 +596,7 @@ pub fn variable_width_ribbon(points: &[InkPoint], width: f64) -> Option<Ribbon> 
     let mut half_widths = smooth_width_series(
         samples
             .iter()
-            .map(|sample| 0.3_f64.max(sample.width * 0.5))
+            .map(|sample| min_half_width(base).max(sample.width * 0.5))
             .collect(),
         3,
     );
@@ -638,8 +653,7 @@ pub fn build_ink_path_for(
     {
         return None;
     }
-    // render-core.js `baseStrokeWidth`.
-    let base = 0.75_f64.max(if width == 0.0 { 1.0 } else { width as f64 });
+    let base = base_stroke_width(width as f64);
 
     let stroked = |points: &[InkPoint]| {
         let d = points_to_path(points);

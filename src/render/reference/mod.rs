@@ -52,7 +52,7 @@ use tiny_skia::{
 };
 
 use crate::render::ink_path::{
-    fountain_ribbon_path_turned, pen_needs_ribbon, pencil_needs_ribbon, points_to_path,
+    self, fountain_ribbon_path_turned, pen_needs_ribbon, pencil_needs_ribbon, points_to_path,
     variable_width_ribbon, InkPoint,
 };
 use crate::render::render_item::RenderItem;
@@ -159,13 +159,8 @@ fn blend_of(item: &RenderItem) -> SkiaBlend {
     }
 }
 
-/// `render-core.js` `baseStrokeWidth`: `Math.max(0.75, item.width || 1)`. The
-/// `|| 1` catches a zero (and a NaN) width, which is why this is not a bare
-/// `max`.
 fn base_stroke_width(item: &RenderItem) -> f64 {
-    let width = item.width as f64;
-    let width = if width == 0.0 || width.is_nan() { 1.0 } else { width };
-    0.75_f64.max(width)
+    ink_path::base_stroke_width(item.width as f64)
 }
 
 /// The stroked centreline for an item: the engine's when it shipped one (the
@@ -374,7 +369,7 @@ fn stroke_centreline(
         return;
     };
     let stroke = Stroke {
-        width: 0.35_f64.max(width) as f32,
+        width: width as f32,
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
         ..Stroke::default()

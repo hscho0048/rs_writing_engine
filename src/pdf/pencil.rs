@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::sync::OnceLock;
 
-use crate::render::ink_path::{limited_half_widths, InkPoint};
+use crate::render::ink_path::{base_stroke_width, limited_half_widths, min_half_width, InkPoint};
 use crate::render::render_item::{RenderItem, RenderPoint};
 use crate::stroke::stroke_point::StrokePoint;
 use crate::stroke::width_model::{point_amount, shade_amount, tilt_orientation};
@@ -12,6 +12,8 @@ use crate::stroke::width_model::{point_amount, shade_amount, tilt_orientation};
 const PAPER_UNITS: usize = 128;
 /// Paper heights, and mask pixels, per page unit (288 dpi).
 const RES: usize = 4;
+/// The least half width a line is rubbed at, in mask pixels (render-pencil.js).
+const MIN_HALF_PIXELS: f64 = 0.625;
 const PAPER_SIDE: usize = PAPER_UNITS * RES;
 /// Densities told apart in the grain table.
 const TAKE_STEPS: usize = 64;
@@ -166,7 +168,7 @@ impl Sample {
 }
 
 fn samples(item: &RenderItem) -> Vec<Sample> {
-    let base = f64::from(item.width).max(0.75);
+    let base = base_stroke_width(f64::from(item.width));
     let last = item.render_points.len() - 1;
     let mut read: Vec<Sample> = item
         .render_points
@@ -182,7 +184,7 @@ fn samples(item: &RenderItem) -> Vec<Sample> {
             Sample {
                 x: f64::from(point.x),
                 y: f64::from(point.y),
-                half: (width * 0.5).max(0.3),
+                half: (width * 0.5).max(min_half_width(base)),
                 density: density(from, width, item.nib_follows_tilt),
                 lean_x: shift * tilt_x,
                 lean_y: shift * tilt_y,
@@ -319,9 +321,10 @@ struct Canvas {
 }
 
 impl Canvas {
-    /// The density each pixel gets from one stretch of the line, in TAKE_STEPS.
-    fn rub(&self, samples: &[Sample], from: usize, to: usize, weight: impl Fn(&Sample) -> f64) -> Vec<u8> {
-        let mut rub = vec![0u8; self.width * self.height];
+    /// The density each pixel gets from one stretch of the line, in TAKE_STEPS, and how
+    /// much lighter it is for a line rubbed wider than it is.
+    fn rub(&self, samples: &[Sample], from: usize, to: usize, weight: impl Fn(&Sample) -> f64) -> Vec<(u8, f32)> {
+        let mut rub = vec![(0u8, 1.0f32); self.width * self.height];
         let res = RES as f64;
         let last = samples.len() - 1;
         let heading = |index: usize| {
@@ -351,7 +354,8 @@ impl Canvas {
             let (ax, ay) = (a.x * res - self.left as f64, a.y * res - self.top as f64);
             let (dx, dy) = (b.x * res - self.left as f64 - ax, b.y * res - self.top as f64 - ay);
             let square = dx * dx + dy * dy;
-            let (ra, rb) = (a.half * res, b.half * res);
+            let (ra, rb) = ((a.half * res).max(MIN_HALF_PIXELS), (b.half * res).max(MIN_HALF_PIXELS));
+            let (fa, fb) = (a.half * res / ra, b.half * res / rb);
             let steps = TAKE_STEPS as f64;
             let (da, db) = (a.density * weight(a) * steps, b.density * weight(b) * steps);
             let reach = ra.max(rb) * EDGE_END;
@@ -379,7 +383,9 @@ impl Canvas {
                     }
                     let value = ((da + (db - da) * t) * edge_share(radius) + 0.5) as u8;
                     let at = &mut rub[y * self.width + x];
-                    *at = (*at).max(value);
+                    if value > at.0 {
+                        *at = (value, (fa + (fb - fa) * t) as f32);
+                    }
                 }
             }
             if next == index || next == to {
@@ -407,7 +413,7 @@ pub(super) fn pencil_masks(item: &RenderItem) -> Vec<PencilMask> {
     for pass in 0..cuts.len() {
         let from = cuts[pass];
         let to = cuts.get(pass + 1).copied().unwrap_or(samples.len() - 1);
-        let reach = samples[from..=to].iter().map(|s| s.half * EDGE_END).fold(0.0, f64::max);
+        let reach = samples[from..=to].iter().map(|s| s.half.max(MIN_HALF_PIXELS / RES as f64) * EDGE_END).fold(0.0, f64::max);
         let bound = |pick: fn(&Sample) -> f64| {
             samples[from..=to]
                 .iter()
@@ -456,7 +462,8 @@ pub(super) fn pencil_masks(item: &RenderItem) -> Vec<PencilMask> {
                 let (px, py) = (canvas.left + x as i64, canvas.top + y as i64);
                 let mut bare = 1.0;
                 for (phase, rub) in &layers {
-                    let taken = rub[y * canvas.width + x] as usize;
+                    let (taken, fade) = rub[y * canvas.width + x];
+                    let taken = usize::from(taken);
                     if taken == 0 {
                         continue;
                     }
@@ -465,7 +472,7 @@ pub(super) fn pencil_masks(item: &RenderItem) -> Vec<PencilMask> {
                         px - anchor.0 + (i64::from(*phase) & units) * RES as i64,
                         py - anchor.1 + (i64::from(*phase >> 8) & units) * RES as i64,
                     );
-                    bare *= 1.0 - grains[taken][height as usize];
+                    bare *= 1.0 - grains[taken][height as usize] * f64::from(fade);
                 }
                 let chance = (stable_dither(px, py) as f64 + 0.5) / 256.0;
                 if 1.0 - bare > chance {
@@ -553,6 +560,26 @@ mod tests {
         assert!(light < firm * 0.75, "{light} {firm}");
         let (upright, flat) = (coverage(&line(0.5, 2.0)), coverage(&line(0.5, 60.0)));
         assert!(flat < upright * 0.7, "{flat} {upright}");
+    }
+
+    /// A line thinner than a mask pixel used to fall between the pixels.
+    #[test]
+    fn a_thin_line_has_its_ink_wherever_it_falls() {
+        for width in [0.1f32, 0.3] {
+            let inks: Vec<f64> = [0.0f32, 0.05, 0.1, 0.15, 0.2]
+                .map(|offset| {
+                    let points = (0..80).map(|i| (10.0 + 3.0 * i as f32, 50.0 + offset)).collect();
+                    let set: u32 = pencil_masks(&stroke(points, width, 1.0, 0.0))
+                        .iter()
+                        .flat_map(|mask| mask.bits.iter())
+                        .map(|byte| byte.count_ones())
+                        .sum();
+                    f64::from(set) / (RES * RES) as f64 / 237.0 / f64::from(width)
+                })
+                .into();
+            let (low, high) = inks.iter().fold((f64::MAX, 0.0f64), |(l, h), &v| (l.min(v), h.max(v)));
+            assert!(low > 0.4 && high / low < 1.5, "{width}: {inks:?}");
+        }
     }
 
     #[test]

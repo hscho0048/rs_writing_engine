@@ -212,11 +212,13 @@ impl StrokeStyle {
         let adjusted = 1.0 + sensitivity * (factor - 1.0);
         let low = 1.0 + sensitivity * (min_ratio - 1.0);
         let high = 1.0 + sensitivity * (max_ratio - 1.0);
-        let min_width = (self.width * low).max(0.25);
-        let max_width = (self.width * high).max(0.35);
+        // Floors for a light touch; a pen thinner than 1 has them in proportion.
+        let thin = self.width.min(1.0);
+        let min_width = (self.width * low).max(0.25 * thin);
+        let max_width = (self.width * high).max(0.35 * thin);
         let width = (self.width * adjusted).clamp(min_width, max_width.max(min_width));
         if narrow < 1.0 {
-            (width * narrow).max(0.25)
+            (width * narrow).max(0.25 * thin)
         } else {
             width
         }

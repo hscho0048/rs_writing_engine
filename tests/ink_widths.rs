@@ -9,7 +9,7 @@ use writing_engine::render::render_item::RenderItem;
 use writing_engine::storage::page_data::PageData;
 use writing_engine::stroke::stroke::Stroke;
 use writing_engine::stroke::stroke_point::StrokePoint;
-use writing_engine::{StrokeStyle, ToolType, WritingEngine};
+use writing_engine::{InputEvent, InputEventType, PointerType, StrokeStyle, ToolType, WritingEngine};
 
 fn style(tool: &ToolType, width: f32, strength: f32) -> StrokeStyle {
     let mut style = WritingEngine::default_style_for_tool(tool);
@@ -43,6 +43,44 @@ fn drawn_width(stroke: &Stroke) -> f32 {
         return item.width;
     }
     item.render_points.iter().map(|point| point.width).sum::<f32>() / item.render_points.len() as f32
+}
+
+/// A mouse or a finger has no pressure: every tool draws at the width set, whatever
+/// the device. A pen still draws at its pressure.
+#[test]
+fn a_pointer_without_pressure_draws_at_the_width_set() {
+    let widths = |tool: ToolType, pointer: PointerType, pressure: Option<f32>| {
+        let mut engine = WritingEngine::new("doc", "page", 720.0, 960.0);
+        engine.set_tool(tool.clone());
+        engine.set_style(style(&tool, 5.0, 1.0));
+        for (index, kind) in [InputEventType::PointerDown, InputEventType::PointerMove, InputEventType::PointerUp].into_iter().enumerate() {
+            let mut event = InputEvent::new(
+                kind, "doc", "page", 1, pointer.clone(), 100.0 + 30.0 * index as f32, 100.0, 1_000 + 8 * index as u64,
+            );
+            event.pressure = pressure;
+            event.allow_touch_drawing = true;
+            engine.handle_pointer_event(event);
+        }
+        let packet = engine.render_page("page");
+        packet.render_items[0].render_points.iter().map(|point| point.width).collect::<Vec<_>>()
+    };
+    for tool in [ToolType::Ballpoint, ToolType::FountainPen, ToolType::Pencil] {
+        for pointer in [PointerType::Mouse, PointerType::Touch] {
+            assert!(widths(tool.clone(), pointer, None).iter().all(|&width| width == 5.0), "{tool:?}");
+        }
+        assert!(widths(tool.clone(), PointerType::Pen, Some(0.3)).iter().all(|&width| width < 5.0), "{tool:?}");
+    }
+}
+
+#[test]
+fn a_pen_thinner_than_one_gets_thinner_and_wider_with_pressure() {
+    for width in [0.1, 0.3, 0.7] {
+        let drawn = |pressure: f32| {
+            drawn_width(&stroke(ToolType::Ballpoint, style(&ToolType::Ballpoint, width, 2.0), &[pressure; 6], (0.0, 0.0)))
+        };
+        assert!(drawn(0.1) < drawn(0.5) && drawn(0.5) < drawn(0.95), "{width}");
+        assert!(drawn(0.1) >= width * 0.2 && drawn(0.95) <= width * 1.3, "{width}: {} {}", drawn(0.1), drawn(0.95));
+    }
 }
 
 #[test]
