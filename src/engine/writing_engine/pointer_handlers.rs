@@ -96,6 +96,7 @@ impl WritingEngine {
                     style,
                     eraser_mode,
                     pointer_id,
+                    pressure_exponent: self.pressure_exponent,
                 }
             }
             None => ActiveStroke {
@@ -103,6 +104,7 @@ impl WritingEngine {
                 style: self.current_style.clone(),
                 eraser_mode,
                 pointer_id,
+                pressure_exponent: self.pressure_exponent,
             },
         };
         active.style.pressure_enabled &= presses;
@@ -254,6 +256,9 @@ impl WritingEngine {
         // written back onto it rather than threaded through a second argument.
         let mut event = event;
         event.eraser_mode = active.eraser_mode.clone();
+        if matches!(event.pointer_type, PointerType::Pen) && active.pressure_exponent != 1.0 {
+            event.pressure = event.pressure.map(|pressure| pressure.clamp(0.0, 1.0).powf(active.pressure_exponent));
+        }
         let ends_stroke = matches!(
             event.event_type,
             InputEventType::PointerUp | InputEventType::PointerCancel | InputEventType::PointerLeave

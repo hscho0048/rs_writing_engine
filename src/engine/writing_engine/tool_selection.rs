@@ -101,4 +101,11 @@ impl WritingEngine {
     pub fn set_hold_snap_ms(&mut self, milliseconds: u64) {
         self.hold_snap_ms = milliseconds;
     }
+
+    /// The power a pen's pressure is raised to before it is stored, so that pens with
+    /// different scales write alike. Per device, so the host owns the value; a push
+    /// during a stroke applies to the next one. 1 leaves the pressure as reported.
+    pub fn set_pressure_exponent(&mut self, exponent: f32) {
+        self.pressure_exponent = clamp_ratio(exponent, 0.1, 4.0, 1.0);
+    }
 }

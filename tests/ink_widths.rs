@@ -72,6 +72,36 @@ fn a_pointer_without_pressure_draws_at_the_width_set() {
     }
 }
 
+/// Two pens with different pressure scales write alike once each has its exponent
+/// (frontend pen-pressure.js); a push during a stroke waits for the next one.
+#[test]
+fn the_pressure_exponent_brings_two_pens_to_one_scale() {
+    let mut engine = WritingEngine::new("doc", "page", 720.0, 960.0);
+    engine.set_tool(ToolType::Ballpoint);
+    engine.set_style(style(&ToolType::Ballpoint, 1.0, 2.0));
+    let mut write = |exponent: f32, during: Option<f32>, pointer: PointerType, pressure: f32| {
+        engine.set_pressure_exponent(exponent);
+        for (index, kind) in [InputEventType::PointerDown, InputEventType::PointerMove, InputEventType::PointerUp].into_iter().enumerate() {
+            let mut event = InputEvent::new(
+                kind, "doc", "page", 1, pointer.clone(), 100.0 + 30.0 * index as f32, 100.0, 1_000 + 8 * index as u64,
+            );
+            event.pressure = Some(pressure);
+            engine.handle_pointer_event(event);
+            if let Some(during) = during {
+                engine.set_pressure_exponent(during);
+            }
+        }
+        let point = engine.render_page("page").render_items.last().unwrap().render_points[1].clone();
+        (point.pressure, point.width)
+    };
+    let surface = write(1.0, None, PointerType::Pen, 0.6);
+    let tablet = write(0.6f32.ln() / 0.09f32.ln(), None, PointerType::Pen, 0.09);
+    assert!((surface.0 - tablet.0).abs() < 1e-3 && (surface.1 - tablet.1).abs() < 1e-3, "{surface:?} {tablet:?}");
+    let latched = write(0.5, Some(1.0), PointerType::Pen, 0.25);
+    assert!((latched.0 - 0.5).abs() < 1e-3, "{latched:?}");
+    assert_eq!(write(f32::NAN, None, PointerType::Pen, 0.3).0, 0.3);
+}
+
 #[test]
 fn a_pen_thinner_than_one_gets_thinner_and_wider_with_pressure() {
     for width in [0.1, 0.3, 0.7] {

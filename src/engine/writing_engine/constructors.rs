@@ -70,6 +70,7 @@ impl WritingEngine {
             scribble_erase_enabled: true,
             hold_snap_ms: 400,
             hold_snap: Default::default(),
+            pressure_exponent: 1.0,
         }
     }
 

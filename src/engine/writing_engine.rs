@@ -55,6 +55,8 @@ pub(super) struct ActiveStroke {
     /// The pointer that started the stroke and the only one that can move or
     /// end it. See `handle_pointer_event`.
     pub(super) pointer_id: u64,
+    /// `WritingEngine::set_pressure_exponent` as it was at pen-down.
+    pub(super) pressure_exponent: f32,
 }
 
 #[derive(Debug)]
@@ -85,4 +87,6 @@ pub struct WritingEngine {
     /// the per-stroke tracker reset at pen-down. See `shape::hold_snap`.
     hold_snap_ms: u64,
     hold_snap: HoldSnap,
+    /// See `set_pressure_exponent` (default 1: pressure as the pen reports it).
+    pressure_exponent: f32,
 }
