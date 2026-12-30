@@ -12,6 +12,9 @@ use crate::stroke::stroke::Stroke;
 use crate::stroke::stroke_builder::StrokeBuilder;
 use crate::tool::tool_type::ToolType;
 
+/// The thinnest eraser. Mirrors the frontend's `WIDTH_RANGE.eraser`.
+const MIN_ERASER_WIDTH: f32 = 1.0;
+
 /// Most strokes a pen-up sends again to put them in order.
 const MAX_REORDERED_STROKES: usize = 64;
 
@@ -128,7 +131,7 @@ impl WritingEngine {
 
         let page_point = self.to_page_point(&event);
         let eraser = EraserEngine {
-            radius: (self.current_style.width.max(12.0)) / 2.0,
+            radius: self.current_style.width.max(MIN_ERASER_WIDTH) / 2.0,
         };
         let eraser_centers = self.eraser_centers_for_event(&event, page_point, eraser.radius);
         if eraser_centers.is_empty() {

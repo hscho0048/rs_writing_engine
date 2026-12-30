@@ -78,7 +78,8 @@ pub fn sample_eraser_path(start: Point, end: Point, radius: f32) -> Vec<Point> {
         return vec![end];
     }
 
-    let step = (radius * 0.6).max(2.0);
+    // No further apart than the radius, or a thin eraser would step over ink.
+    let step = (radius * 0.6).max(radius.min(2.0));
     // Clamp the sample count so degenerate/garbage coordinates (huge distance or
     // tiny scale) can't drive an unbounded allocation.
     let steps = ((distance / step).ceil().max(1.0) as usize).min(4096);

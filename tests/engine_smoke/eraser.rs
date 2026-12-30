@@ -319,3 +319,28 @@ fn eraser_finds_a_stroke_where_its_selection_was_moved_to() {
 
     assert_eq!(eraser_tap(&mut engine, 720.0, 1000.0, 30).deleted_stroke_ids, vec![id]);
 }
+
+/// A width-1 eraser takes only the line it is on, and a fast swipe across many
+/// lines leaves none between two of its samples.
+#[test]
+fn a_thin_eraser_takes_only_what_it_touches_and_skips_nothing() {
+    let mut engine = WritingEngine::new("document_001", "Notebook", 1080.0, 1920.0);
+    engine.set_tool(ToolType::Pen);
+    // Thin ink, so the eraser's own reach decides.
+    engine.set_style(StrokeStyle::pen("#000000", 0.1));
+    for index in 0..20u64 {
+        let y = 100.0 + index as f32 * 1.37;
+        engine.send(tool_event(InputEventType::PointerDown, ToolType::Pen, 700 + index, 10.0, y, 1));
+        engine.send(tool_event(InputEventType::PointerUp, ToolType::Pen, 700 + index, 240.0, y, 2));
+    }
+
+    engine.set_tool(ToolType::Eraser);
+    engine.set_style(StrokeStyle::pen("#FFFFFF", 1.0));
+    let touch = engine.send(tool_event(InputEventType::PointerDown, ToolType::Eraser, 800, 40.0, 100.0, 3));
+    assert_eq!(touch.deleted_stroke_ids.len(), 1, "the line 1.37 away stays");
+    engine.send(tool_event(InputEventType::PointerUp, ToolType::Eraser, 800, 40.0, 100.0, 4));
+
+    engine.send(tool_event(InputEventType::PointerDown, ToolType::Eraser, 801, 150.0, 90.0, 5));
+    let swipe = engine.send(tool_event(InputEventType::PointerMove, ToolType::Eraser, 801, 150.0, 140.0, 6));
+    assert_eq!(swipe.deleted_stroke_ids.len(), 20, "one hop crosses every line");
+}
