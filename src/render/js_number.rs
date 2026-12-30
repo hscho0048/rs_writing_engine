@@ -41,6 +41,44 @@ pub fn round2(value: f64) -> f64 {
     js_round(value * 100.0) / 100.0
 }
 
+/// Append `js_number_to_string(round2(value))` without building it: a page of
+/// 7,700 strokes holds millions of coordinates, and formatting each one through
+/// several short-lived strings was most of the time it took to open.
+///
+/// Up to 15 digits a two-decimal number survives the trip through a double, so
+/// the shortest text that reads back as `round2(value)` is that number itself.
+pub fn push_round2(out: &mut String, value: f64) {
+    let hundredths = js_round(value * 100.0);
+    // Written so that NaN takes this branch too.
+    if !(hundredths.abs() < 1e15) {
+        out.push_str(&js_number_to_string(round2(value)));
+        return;
+    }
+    if hundredths < 0.0 {
+        out.push('-');
+    }
+    let hundredths = hundredths.abs() as u64;
+    let (mut whole, cents) = (hundredths / 100, hundredths % 100);
+    let mut digits = [0u8; 20];
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (whole % 10) as u8;
+        whole /= 10;
+        if whole == 0 {
+            break;
+        }
+    }
+    out.extend(digits[start..].iter().map(|&digit| digit as char));
+    if cents > 0 {
+        out.push('.');
+        out.push((b'0' + (cents / 10) as u8) as char);
+        if cents % 10 > 0 {
+            out.push((b'0' + (cents % 10) as u8) as char);
+        }
+    }
+}
+
 /// `Math.hypot(a, b)` as V8 implements it: normalize by the larger magnitude,
 /// then Kahan-compensate the sum of squares.
 pub fn js_hypot(a: f64, b: f64) -> f64 {
@@ -152,6 +190,25 @@ mod tests {
         assert_eq!(js_round(-2.5), -2.0);
         // f64::round would answer 1.0 here; JS answers 0.
         assert_eq!(js_round(0.499_999_999_999_999_94), 0.0);
+    }
+
+    #[test]
+    fn pushed_coordinates_are_the_js_text() {
+        let mut values = vec![
+            0.0, -0.0, 0.004, -0.004, 0.005, -0.005, 0.1, 0.07, 1.005, 9.995, 99.999, 100.0, 720.0, -12.3,
+            1e12, 9.99e12, 1e13, -1e13, 1e21, 1e300, f64::NAN, f64::INFINITY, f64::NEG_INFINITY,
+        ];
+        let mut seed = 0x9e37_79b9_u64;
+        for index in 0..200_000 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let unit = (seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+            values.push(unit * [4.0, 4000.0, 1e7, 1e13][index % 4]);
+        }
+        for value in values {
+            let mut text = String::new();
+            push_round2(&mut text, value);
+            assert_eq!(text, js_number_to_string(round2(value)), "{value:e}");
+        }
     }
 
     #[test]

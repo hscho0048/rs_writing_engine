@@ -30,7 +30,7 @@
 use crate::render::render_item::RenderPoint;
 use crate::tool::tool_type::ToolType;
 
-use super::js_number::{js_hypot, js_number_to_string, round2};
+use super::js_number::{js_hypot, push_round2};
 use super::ink_samples::{
     chaikin_smooth, collect_stroke_samples, limit_width_slope, path_length, reach_end,
     ribbon_spacing, smooth_width_series, Sample,
@@ -109,12 +109,20 @@ pub(crate) fn min_half_width(base: f64) -> f64 {
     0.3 * base.min(1.0)
 }
 
-fn coord(value: f64) -> String {
-    js_number_to_string(round2(value))
+/// Append `command`, then `x`, `separator` and `y`. Every builder below appends to
+/// the one path string it returns; see [`push_round2`] for why.
+fn push_point(path: &mut String, command: &str, x: f64, separator: char, y: f64) {
+    path.push_str(command);
+    push_round2(path, x);
+    path.push(separator);
+    push_round2(path, y);
 }
 
-fn corner(x: f64, y: f64) -> String {
-    format!("{},{}", coord(x), coord(y))
+fn push_polygon(path: &mut String, corners: &[(f64, f64)]) {
+    for (index, &(x, y)) in corners.iter().enumerate() {
+        push_point(path, if index == 0 { "M" } else { "L" }, x, ',', y);
+    }
+    path.push('Z');
 }
 
 // --- constant-width path ----------------------------------------------------
@@ -126,30 +134,18 @@ pub fn points_to_path(points: &[InkPoint]) -> String {
     if points.len() < 2 {
         return String::new();
     }
-    if points.len() == 2 {
-        return format!(
-            "M{} {} L{} {}",
-            coord(points[0].x),
-            coord(points[0].y),
-            coord(points[1].x),
-            coord(points[1].y)
-        );
-    }
-
-    let mut path = format!("M{} {}", coord(points[0].x), coord(points[0].y));
-    for index in 1..points.len() - 1 {
-        let point = points[index];
-        let next = points[index + 1];
-        path.push_str(&format!(
-            " Q{} {} {} {}",
-            coord(point.x),
-            coord(point.y),
-            coord((point.x + next.x) * 0.5),
-            coord((point.y + next.y) * 0.5)
-        ));
-    }
     let last = points[points.len() - 1];
-    path.push_str(&format!(" L{} {}", coord(last.x), coord(last.y)));
+    let mut path = String::new();
+    push_point(&mut path, "M", points[0].x, ' ', points[0].y);
+    if points.len() > 2 {
+        for index in 1..points.len() - 1 {
+            let point = points[index];
+            let next = points[index + 1];
+            push_point(&mut path, " Q", point.x, ' ', point.y);
+            push_point(&mut path, " ", (point.x + next.x) * 0.5, ' ', (point.y + next.y) * 0.5);
+        }
+    }
+    push_point(&mut path, " L", last.x, ' ', last.y);
     path
 }
 
@@ -322,21 +318,16 @@ pub fn fountain_ribbon_path_turned(
         (rim, q.abs() > p.abs() * 0.1)
     };
     // The nib itself, wound like the quads.
-    let stamp_at = |index: usize| {
+    let push_stamp = |path: &mut String, index: usize| {
         let (nx, ny, flatness) = nib_at(index);
         let long = half_at(index);
         let short = long * flatness;
-        let mut path = String::new();
-        for step in 0..NIB_STAMP_CORNERS {
+        let corners: [(f64, f64); NIB_STAMP_CORNERS] = std::array::from_fn(|step| {
             let angle = step as f64 * 2.0 * std::f64::consts::PI / NIB_STAMP_CORNERS as f64;
             let (u, v) = (long * angle.cos(), short * angle.sin());
-            path.push(if step == 0 { 'M' } else { 'L' });
-            path.push_str(&corner(
-                samples[index].x + nx * u - ny * v,
-                samples[index].y + ny * u + nx * v,
-            ));
-        }
-        path + "Z"
+            (samples[index].x + nx * u - ny * v, samples[index].y + ny * u + nx * v)
+        });
+        push_polygon(path, &corners);
     };
     // Samples that show the nib itself: both ends, sharp corners, and where the line
     // turns past the nib's own direction. There the edge runs around the nib within
@@ -354,13 +345,14 @@ pub fn fountain_ribbon_path_turned(
         let hb = half_at(index + 1);
         let (nax, nay, _) = nib_at(index);
         let (nbx, nby, _) = nib_at(index + 1);
-        d.push_str(&sweep(
+        push_sweep(
+            &mut d,
             (a.x, a.y),
             (nax * ha, nay * ha),
             (b.x, b.y),
             (nbx * hb, nby * hb),
             nibs.is_some(),
-        ));
+        );
         if nibs.is_none() {
             continue;
         }
@@ -370,7 +362,7 @@ pub fn fountain_ribbon_path_turned(
             let ((ax, ay), (bx, by)) = (rim.0, next.0);
             let dot = ax * bx + ay * by;
             let side = if dot < 0.0 { -1.0 } else { 1.0 };
-            d.push_str(&sweep((a.x, a.y), (ax, ay), (b.x, b.y), (bx * side, by * side), true));
+            push_sweep(&mut d, (a.x, a.y), (ax, ay), (b.x, b.y), (bx * side, by * side), true);
             if dot < 0.7 * js_hypot(ax, ay) * js_hypot(bx, by) {
                 stamps[index] = true;
                 stamps[index + 1] = true;
@@ -386,7 +378,7 @@ pub fn fountain_ribbon_path_turned(
         }
     }
     for index in (0..=last).filter(|&index| stamps[index]) {
-        d.push_str(&stamp_at(index));
+        push_stamp(&mut d, index);
     }
     if d.is_empty() {
         None
@@ -396,7 +388,7 @@ pub fn fountain_ribbon_path_turned(
 }
 
 /// The area an edge covers from `a` (held at `va` either side) to `b`.
-fn sweep(a: (f64, f64), va: (f64, f64), b: (f64, f64), vb: (f64, f64), turning: bool) -> String {
+fn push_sweep(path: &mut String, a: (f64, f64), va: (f64, f64), b: (f64, f64), vb: (f64, f64), turning: bool) {
     let a1 = (a.0 + va.0, a.1 + va.1);
     let b1 = (b.0 + vb.0, b.1 + vb.1);
     let b2 = (b.0 - vb.0, b.1 - vb.1);
@@ -404,9 +396,10 @@ fn sweep(a: (f64, f64), va: (f64, f64), b: (f64, f64), vb: (f64, f64), turning: 
     // A nib that turns while it runs along itself crosses over: that quad winds
     // both ways and would punch holes, its two triangles do not.
     if turning && triangle_area(a1, b1, b2) * triangle_area(a1, b2, a2) < 0.0 {
-        triangle(a1, b1, b2) + &triangle(a1, b2, a2)
+        push_triangle(path, a1, b1, b2);
+        push_triangle(path, a1, b2, a2);
     } else {
-        quad(a1, b1, b2, a2)
+        push_quad(path, a1, b1, b2, a2);
     }
 }
 
@@ -415,16 +408,16 @@ fn triangle_area(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
 }
 
-/// Wound like [`quad`].
-fn triangle(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> String {
+/// Wound like [`push_quad`].
+fn push_triangle(path: &mut String, a: (f64, f64), b: (f64, f64), c: (f64, f64)) {
     let (b, c) = if triangle_area(a, b, c) < 0.0 { (c, b) } else { (b, c) };
-    format!("M{}L{}L{}Z", corner(a.0, a.1), corner(b.0, b.1), corner(c.0, c.1))
+    push_polygon(path, &[a, b, c]);
 }
 
 /// One ribbon quad `[a+, b+, b-, a-]`, wound consistently: the shoelace area is
 /// reversed when negative so self-crossing strokes never punch holes under
 /// nonzero fill.
-fn quad(a1: (f64, f64), b1: (f64, f64), b2: (f64, f64), a2: (f64, f64)) -> String {
+fn push_quad(path: &mut String, a1: (f64, f64), b1: (f64, f64), b2: (f64, f64), a2: (f64, f64)) {
     let (ax1, ay1) = a1;
     let (bx1, by1) = b1;
     let (bx2, by2) = b2;
@@ -433,23 +426,7 @@ fn quad(a1: (f64, f64), b1: (f64, f64), b2: (f64, f64), a2: (f64, f64)) -> Strin
         + (bx1 * by2 - bx2 * by1)
         + (bx2 * ay2 - ax2 * by2)
         + (ax2 * ay1 - ax1 * ay2);
-    if area < 0.0 {
-        format!(
-            "M{}L{}L{}L{}Z",
-            corner(ax1, ay1),
-            corner(ax2, ay2),
-            corner(bx2, by2),
-            corner(bx1, by1)
-        )
-    } else {
-        format!(
-            "M{}L{}L{}L{}Z",
-            corner(ax1, ay1),
-            corner(bx1, by1),
-            corner(bx2, by2),
-            corner(ax2, ay2)
-        )
-    }
+    push_polygon(path, &if area < 0.0 { [a1, a2, b2, b1] } else { [a1, b1, b2, a2] });
 }
 
 // --- variable-width ribbon --------------------------------------------------
@@ -521,12 +498,13 @@ fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String,
         let (nbx, nby) = normal_at(index + 1);
         let ha = half_widths[index];
         let hb = half_widths[index + 1];
-        d.push_str(&quad(
+        push_quad(
+            &mut d,
             (a.x + nax * ha, a.y + nay * ha),
             (b.x + nbx * hb, b.y + nby * hb),
             (b.x - nbx * hb, b.y - nby * hb),
             (a.x - nax * ha, a.y - nay * ha),
-        ));
+        );
     }
     if d.is_empty() {
         return None;
@@ -534,18 +512,14 @@ fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String,
 
     // Round joins and caps as their own path, all discs wound the same way, so
     // their nonzero fill never interacts with the quads' winding.
-    let disc_at = |cx: f64, cy: f64, r: f64| -> String {
-        let rr = coord(r);
-        format!(
-            "M{}A{},{} 0 1 0 {}A{},{} 0 1 0 {}Z",
-            corner(cx - r, cy),
-            rr,
-            rr,
-            corner(cx + r, cy),
-            rr,
-            rr,
-            corner(cx - r, cy)
-        )
+    let mut joins = String::new();
+    let mut push_disc = |cx: f64, cy: f64, r: f64| {
+        push_point(&mut joins, "M", cx - r, ',', cy);
+        for x in [cx + r, cx - r] {
+            push_point(&mut joins, "A", r, ',', r);
+            push_point(&mut joins, " 0 1 0 ", x, ',', cy);
+        }
+        joins.push('Z');
     };
     let segment_dir_at = |index: usize| -> (f64, f64) {
         let a = samples[index];
@@ -558,7 +532,7 @@ fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String,
         (dx / seg_length, dy / seg_length)
     };
 
-    let mut joins = disc_at(samples[0].x, samples[0].y, half_widths[0]);
+    push_disc(samples[0].x, samples[0].y, half_widths[0]);
     // A disc is only visible where the ribbon actually turns: on a collinear run
     // adjacent quads already tile seamlessly, so stamping one there just retraces
     // the same fill. Endpoints always keep theirs (they are the round end caps).
@@ -566,14 +540,10 @@ fn ribbon_paths_from(samples: &[Sample], half_widths: &[f64]) -> Option<(String,
         let (bx, by) = segment_dir_at(index - 1);
         let (ax, ay) = segment_dir_at(index);
         if bx * ax + by * ay < JOIN_ANGLE_COS_THRESHOLD {
-            joins.push_str(&disc_at(samples[index].x, samples[index].y, half_widths[index]));
+            push_disc(samples[index].x, samples[index].y, half_widths[index]);
         }
     }
-    joins.push_str(&disc_at(
-        samples[count - 1].x,
-        samples[count - 1].y,
-        half_widths[count - 1],
-    ));
+    push_disc(samples[count - 1].x, samples[count - 1].y, half_widths[count - 1]);
 
     Some((d, joins))
 }
